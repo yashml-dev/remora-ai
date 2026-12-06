@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { FilePlus2, Upload, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
+import { FigmaIcon } from './FigmaIcon';
 
-export default function IngestView({ persons, onIngested }) {
+export default function IngestView({ persons, onIngested, onOpenReview }) {
   const today = new Date().toISOString().slice(0, 10);
   const [personId, setPersonId] = useState(persons[0]?.id || '');
   const [title, setTitle] = useState('');
@@ -35,7 +35,7 @@ export default function IngestView({ persons, onIngested }) {
         res = await api.uploadSourceFile(form);
       } else {
         if (!rawContent.trim()) {
-          throw new Error('Paste meeting notes/transcript or choose a text file.');
+          throw new Error('Paste meeting notes/transcript or choose a .txt/.md file.');
         }
         res = await api.ingestSource({
           person_id: activePersonId,
@@ -59,151 +59,170 @@ export default function IngestView({ persons, onIngested }) {
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <form onSubmit={handleSubmit} className="lg:col-span-7 glass-card rounded-3xl p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <FilePlus2 className="w-5 h-5 text-cyan-600" />
-            <h2 className="text-lg font-semibold text-[#0B192C]">Add Notes or Transcript</h2>
-          </div>
-          <span className="text-xs text-slate-500">Preserves original source</span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Person *</label>
-            <select
-              value={activePersonId}
-              onChange={(e) => setPersonId(e.target.value)}
-              className="w-full rounded-xl bg-white border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-400"
-            >
-              {persons.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.full_name} ({p.id})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Source Type</label>
-            <select
-              value={sourceType}
-              onChange={(e) => setSourceType(e.target.value)}
-              className="w-full rounded-xl bg-white border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-400"
-            >
-              <option value="introduction">Introduction Transcript</option>
-              <option value="meeting_notes">Meeting Notes</option>
-              <option value="transcript">Meeting Transcript</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-600 mb-1">Source Title *</label>
-            <input
-              type="text"
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Founder Introduction Transcript"
-              className="w-full rounded-xl bg-white border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-400"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Date *</label>
-            <input
-              type="date"
-              required
-              value={interactionDate}
-              onChange={(e) => setInteractionDate(e.target.value)}
-              className="w-full rounded-xl bg-white border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-400"
-            />
-          </div>
-        </div>
-
+    <main className="content-page">
+      <div className="page-header">
         <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">
-            Notes or Transcript Text
-          </label>
-          <textarea
-            rows={7}
-            value={rawContent}
-            onChange={(e) => setRawContent(e.target.value)}
-            disabled={Boolean(file)}
-            placeholder="Paste introduction transcript or meeting notes here..."
-            className="w-full rounded-2xl bg-white border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-400 disabled:bg-slate-50"
-          />
+          <span className="eyebrow">Source ingestion</span>
+          <h1>Notes &amp; transcripts.</h1>
+          <p>
+            Preserve original meeting notes or introduction transcripts in SQLite and extract
+            structured candidate memories for human review.
+          </p>
         </div>
+      </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 transition cursor-pointer">
-            <Upload className="w-4 h-4 text-cyan-600" />
-            {file ? file.name : 'Or Upload .txt / .md File'}
-            <input
-              type="file"
-              accept=".txt,.md,text/plain,text/markdown"
-              onChange={(e) => setFile(e.target.files?.[0] || null)}
-              className="hidden"
-            />
-          </label>
+      <div className="ingest-grid">
+        <form onSubmit={handleSubmit} className="panel-card">
+          <div className="form-grid">
+            <label>
+              Person *
+              <select
+                value={activePersonId}
+                onChange={(e) => setPersonId(e.target.value)}
+              >
+                {persons.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.full_name} ({p.id})
+                  </option>
+                ))}
+              </select>
+            </label>
 
-          {file && (
+            <label>
+              Source type
+              <select value={sourceType} onChange={(e) => setSourceType(e.target.value)}>
+                <option value="introduction">Introduction transcript</option>
+                <option value="meeting_notes">Meeting notes</option>
+                <option value="transcript">Meeting transcript</option>
+              </select>
+            </label>
+
+            <label>
+              Source title *
+              <input
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g., Founder Introduction Transcript"
+              />
+            </label>
+
+            <label>
+              Interaction date *
+              <input
+                type="date"
+                required
+                value={interactionDate}
+                onChange={(e) => setInteractionDate(e.target.value)}
+              />
+            </label>
+
+            <label className="wide">
+              Notes or transcript text
+              <textarea
+                rows={7}
+                value={rawContent}
+                onChange={(e) => setRawContent(e.target.value)}
+                disabled={Boolean(file)}
+                placeholder="Paste introduction transcript or meeting notes here..."
+              />
+            </label>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px',
+              marginTop: '16px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <label className="secondary-button" style={{ cursor: 'pointer' }}>
+              <FigmaIcon name="upload" size={14} />
+              {file ? file.name : 'Upload .txt / .md'}
+              <input
+                type="file"
+                accept=".txt,.md,text/plain,text/markdown"
+                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                className="hidden"
+              />
+            </label>
+
+            {file && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setFile(null)}
+              >
+                Clear file
+              </button>
+            )}
+
             <button
-              type="button"
-              onClick={() => setFile(null)}
-              className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+              type="submit"
+              disabled={busy || !activePersonId}
+              className="primary-button"
+              style={{ marginLeft: 'auto' }}
             >
-              Clear file
+              <FigmaIcon name="memory" size={14} />
+              {busy ? 'Extracting...' : 'Save & extract memories'}
             </button>
+          </div>
+
+          {error && (
+            <p style={{ color: '#ff7d88', fontSize: '11px', marginTop: '14px' }}>{error}</p>
+          )}
+        </form>
+
+        <div className="panel-card">
+          <span className="eyebrow">Extraction preview</span>
+          <h3 style={{ font: '400 24px var(--serif)', margin: '8px 0 12px' }}>
+            {result ? `${result.extracted_memories.length} candidate memories` : 'Awaiting source'}
+          </h3>
+
+          {!result ? (
+            <p style={{ color: 'var(--muted)', fontSize: '11px', lineHeight: 1.7 }}>
+              Submitted sources are stored verbatim and parsed into candidate facts, discussions,
+              decisions, and commitments. Nothing becomes trusted context until approved in Memories.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <p style={{ color: '#73ddb0', fontSize: '11px', margin: 0 }}>
+                Saved <b>{result.source.title}</b> ({result.source.interaction_date}) via{' '}
+                <code>{result.extractor_provider}</code>.
+              </p>
+              <div style={{ maxHeight: '340px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {result.extracted_memories.map((m) => (
+                  <div
+                    key={m.id}
+                    style={{
+                      border: '1px solid var(--line)',
+                      borderRadius: '6px',
+                      padding: '10px 12px',
+                      background: 'rgba(255,255,255,.02)',
+                    }}
+                  >
+                    <span className="eyebrow" style={{ fontSize: '8px', color: 'var(--cyan)' }}>
+                      {m.category}
+                    </span>
+                    <p style={{ margin: '5px 0 0', fontSize: '11px', color: 'var(--white)', lineHeight: 1.5 }}>
+                      {m.content}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              {onOpenReview && (
+                <button type="button" className="primary-button" onClick={onOpenReview}>
+                  Review in Memories <FigmaIcon name="arrow" size={14} />
+                </button>
+              )}
+            </div>
           )}
         </div>
-
-        {error && (
-          <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
-            {error}
-          </div>
-        )}
-
-        <button
-          type="submit"
-          disabled={busy || !activePersonId}
-          className="w-full py-2.5 rounded-xl text-sm font-medium bg-[#0B192C] text-white hover:bg-[#1E3A5F] disabled:opacity-50 transition cursor-pointer inline-flex items-center justify-center gap-2"
-        >
-          <Sparkles className="w-4 h-4 text-cyan-300" />
-          {busy ? 'Ingesting & Extracting...' : 'Save Source & Extract Memories'}
-        </button>
-      </form>
-
-      <div className="lg:col-span-5 glass-card rounded-3xl p-6 space-y-4">
-        <h3 className="text-base font-semibold text-[#0B192C]">Extraction Preview</h3>
-        {!result ? (
-          <p className="text-sm text-slate-500">
-            Submitted notes and transcripts are stored verbatim and parsed into candidate facts,
-            discussions, decisions, and commitments. Nothing is exposed until you approve it in the
-            Review tab.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs text-emerald-900">
-              Saved <strong>{result.source.title}</strong> ({result.source.interaction_date}).
-              Extracted <strong>{result.extracted_memories.length}</strong> candidate memories via{' '}
-              <code>{result.extractor_provider}</code>.
-            </div>
-            <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-              {result.extracted_memories.map((m) => (
-                <div key={m.id} className="glass-subtle rounded-xl p-3 space-y-1">
-                  <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-50 text-cyan-800 border border-cyan-200 capitalize">
-                    {m.category}
-                  </span>
-                  <p className="text-xs text-slate-800">{m.content}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
-    </div>
+    </main>
   );
 }

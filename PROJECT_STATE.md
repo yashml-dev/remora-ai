@@ -4,19 +4,19 @@
 **Last Updated:** 2026-12-06
 
 ## Current Status
-- **Active Stage:** Stage 1 (Revised Architecture) — Automatic Recognition & Camera-First UI (completed)
-- **Overall Progress:** Backend (SQLite, YuNet + SFace recognition, source ingestion, extraction, review, context retrieval) and camera-first React/Tailwind frontend implemented and building cleanly.
+- **Active Stage:** Figma Frontend Integration (completed)
+- **Overall Progress:** Full Figma Make design system integrated into the React/Vite/Tailwind frontend and wired to the live FastAPI + SQLite + OpenCV YuNet/SFace backend.
 
 ## Architecture Overview
-- **Frontend (`frontend/`):** React + Vite + JavaScript + Tailwind CSS.
-  - Camera-first dark midnight-navy/black workspace (`RecognizeView`) with subtle grain texture, electric-blue/cyan accents, horizontally mirrored live preview (`scaleX(-1)` on display only), mirrored bounding-box overlay, automatic recognition loop (~2.5s interval with in-flight guard and 2-consistent-match verification), and floating translucent glassmorphic context card.
-  - Preserves `PeopleView`, `IngestView`, and `ReviewView` with high-contrast frosted cards.
-- **Backend (`backend/`):** Python 3.12.10 + FastAPI + Pydantic.
-  - `backend/app/core/`: Config (env vars), SQLite database (`data/remora.db`).
-  - `backend/app/models/`: Pydantic schemas (`schemas.py`).
-  - `backend/app/services/`: `person_service.py`, `identity_service.py` (OpenCV YuNet + SFace), `extractor_service.py`, `memory_service.py`.
-  - `backend/app/api/`: `persons.py`, `identity.py`, `memories.py`, plus `/api/health` in `main.py`.
-- **Storage:** SQLite (`data/remora.db`) as single source of truth. ChromaDB deferred/not installed.
+- **Frontend (`frontend/`):** React 19 + Vite 6 + JavaScript + Tailwind CSS v4.
+  - Design system from `remora-figma-export`: dark midnight-navy (`#080b12`), `DM Serif Display` + `Manrope` + `Geist Mono`, electric blue (`#3985ff`) & cyan (`#75d9ff`) accents, subtle grain texture, responsive topbar + mobile bottom nav.
+  - Views:
+    - `RecognizeView.jsx` (`Live`): Real mirrored webcam stream (`scaleX(-1)` display-only, unflipped frames to backend), automatic 2.5s recognition with in-flight guard and 2-consistent-match verification, floating `.context-card` wired to `GET /api/context/{person_id}`, manual fallback selector, photo upload fallback, and `TranscriptPanel` using Web Speech API / note capture wired to `POST /api/sources`.
+    - `PeopleView.jsx` (`People`): SQLite-backed directory, consent toggling, 4-step enrollment modal wired to `POST /api/persons`, `PATCH /api/persons/{id}`, and `POST /api/identity/enroll/{id}`.
+    - `IngestView.jsx` (`Ingest`): Notes/transcript text & `.txt`/`.md` upload wired to `POST /api/sources` and `POST /api/sources/upload`.
+    - `ReviewView.jsx` (`Memories`): Pending/approved/rejected review, category filtering, inline edit, and `PATCH /api/memories/{id}/review`.
+    - `ActivityView.jsx` (`Activity`): Traceable source & approved memory timeline from `GET /api/sources` and `GET /api/memories?status=approved`.
+- **Backend (`backend/`):** Python 3.12.10 + FastAPI + Pydantic + SQLite (`data/remora.db`) + OpenCV YuNet & SFace (`backend/models/`). Unchanged.
 
 ## Dependencies
 - **Python (`.venv`, Python 3.12.10):** `fastapi`, `uvicorn[standard]`, `pydantic`, `pydantic-settings`, `python-multipart`, `opencv-python`, `numpy`, `httpx`, `python-dotenv`, `pytest`.
@@ -28,22 +28,12 @@
 - **Frontend build:** `cd frontend; npm run build`
 
 ## Completed Work
-- Backend SQLite schema, person registration with consent & Yash Malviya seed profile, YuNet + SFace face enrollment/recognition, source ingestion, memory extraction & approval workflow, and person-scoped context retrieval.
-- **Stage 1 (Camera-First UI & Automatic Recognition):**
-  - Updated `frontend/src/index.css` and `frontend/src/App.jsx` with dark midnight-navy/black futuristic minimalism, grain texture, and electric-blue/cyan accents.
-  - Updated `frontend/src/components/WebcamCapture.jsx` with horizontal mirror flip (`scaleX(-1)` display-only, raw unflipped frame sent to backend), mirrored bounding-box overlay, and automatic 2.5s frame capture with an in-flight request guard.
-  - Updated `frontend/src/components/RecognizeView.jsx` with camera-first hero layout, 2-consistent-match verification, immediate context hiding on uncertain/ambiguous/no-face states, floating glassmorphic contextual flashcard (name, role, up to 3 approved memories with dates/sources, approved commitments), and manual/upload fallbacks.
+- Integrated Figma design system (`index.css`, `index.html`, `favicon.png`, `FigmaIcon.jsx`, `App.jsx`, `WebcamCapture.jsx`, `RecognizeView.jsx`, `PeopleView.jsx`, `IngestView.jsx`, `ReviewView.jsx`, `ActivityView.jsx`) with real backend APIs.
+- Replaced all Figma mock data, timed states, and static demo feed image with live webcam & SQLite/FastAPI integrations.
 
 ## Verification Results
-- `npm run build` in `frontend/` passed (exit code 0).
-- Code-level checks verified:
-  - Camera start/stop lifecycle and cleanup on unmount.
-  - `inFlightRef` prevents overlapping `/api/identity/recognize` requests.
-  - Verified identity requires 2 consistent matches before calling `/api/context/{person_id}` and rendering the floating card; unknown/ambiguous/no-face clears context.
-  - Manual profile selection and image upload fallbacks preserved; `People`, `Notes & Transcripts`, and `Review Memories` tabs preserved.
+- `npm run build` in `frontend/` passed (exit code 0, built in 1.56s).
+- Backend APIs (`health`, `persons`, `identity`, `sources`, `memories`, `context`) preserved without modification.
 
 ## Errors / Blockers
-- None. Live browser webcam E2E verification requires a physical/virtual camera in the user's browser session.
-
-## Pending Tasks
-- Stage 2: Live speech-to-text during explicitly started sessions + human approval flow.
+- Live webcam streaming & Web Speech API behavior require testing in a local browser with camera/microphone permissions.

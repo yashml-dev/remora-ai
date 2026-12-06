@@ -1,42 +1,131 @@
 import { useState } from 'react';
-import { UserPlus, ShieldCheck, ShieldOff, ScanFace, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
+import { FigmaIcon } from './FigmaIcon';
 import WebcamCapture from './WebcamCapture';
 
-export default function PeopleView({ persons, onRefresh }) {
+function getInitials(name = '') {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '??';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+const AVATAR_TONES = ['', 'cyan', 'violet'];
+
+export default function PeopleView({ persons, onRefresh, onOpenLive }) {
+  const [search, setSearch] = useState('');
+  const [enrolling, setEnrolling] = useState(false);
+  const [step, setStep] = useState(1);
+  const [targetPerson, setTargetPerson] = useState(null);
+
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState('');
   const [organization, setOrganization] = useState('');
-  const [notes, setNotes] = useState('');
-  const [consentGiven, setConsentGiven] = useState(false);
-  const [selectedPersonId, setSelectedPersonId] = useState(persons[0]?.id || '');
-  const [statusMsg, setStatusMsg] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [sampleCount, setSampleCount] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
 
-  const selectedPerson = persons.find((p) => p.id === selectedPersonId) || persons[0] || null;
+  const filtered = persons.filter((p) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      p.full_name.toLowerCase().includes(q) ||
+      (p.role || '').toLowerCase().includes(q) ||
+      (p.organization || '').toLowerCase().includes(q)
+    );
+  });
 
-  const handleCreate = async (e) => {
-    e.preventDefault();
-    if (!fullName.trim()) return;
+  const openNewEnrollment = () => {
+    setTargetPerson(null);
+    setFullName('');
+    setRole('');
+    setOrganization('');
+    setConsentChecked(false);
+    setSampleCount(0);
+    setErrorMsg('');
+    setStatusMsg('');
+    setStep(1);
+    setEnrolling(true);
+  };
+
+  const openExistingFaceEnroll = (person) => {
+    setTargetPerson(person);
+    setFullName(person.full_name);
+    setRole(person.role || '');
+    setOrganization(person.organization || '');
+    setConsentChecked(person.consent_given);
+    setSampleCount(person.embedding_count || 0);
+    setErrorMsg('');
+    setStatusMsg('');
+    setStep(person.consent_given ? 3 : 2);
+    setEnrolling(true);
+  };
+
+  const handleModalContinue = async () => {
+    setErrorMsg('');
+    if (step === 1) {
+      if (!fullName.trim()) {
+        setErrorMsg('Full name is required.');
+        return;
+      }
+      setBusy(true);
+      try {
+        const created = await api.createPerson({
+          full_name: fullName.trim(),
+          role: role.trim(),
+          organization: organization.trim(),
+          notes: '',
+          consent_given: false,
+        });
+        setTargetPerson(created);
+        await onRefresh();
+        setStep(2);
+      } catch (err) {
+        setErrorMsg(err.message);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (step === 2) {
+      if (!consentChecked) {
+        setErrorMsg('Explicit consent must be confirmed before enrolling a face.');
+        return;
+      }
+      setBusy(true);
+      try {
+        const updated = await api.updatePerson(targetPerson.id, { consent_given: true });
+        setTargetPerson(updated);
+        await onRefresh();
+        setStep(3);
+      } catch (err) {
+        setErrorMsg(err.message);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (step === 3) {
+      setStep(4);
+      return;
+    }
+
+    setEnrolling(false);
+  };
+
+  const handleEnrollSample = async (blob, sourceLabel) => {
+    if (!targetPerson) return;
     setBusy(true);
     setErrorMsg('');
     setStatusMsg('');
     try {
-      const created = await api.createPerson({
-        full_name: fullName,
-        role,
-        organization,
-        notes,
-        consent_given: consentGiven,
-      });
-      setFullName('');
-      setRole('');
-      setOrganization('');
-      setNotes('');
-      setConsentGiven(false);
-      setSelectedPersonId(created.id);
-      setStatusMsg(`Registered ${created.full_name} (${created.id}).`);
+      const res = await api.enrollFace(targetPerson.id, blob, sourceLabel);
+      setSampleCount(res.embedding_count);
+      setStatusMsg(res.message);
       await onRefresh();
     } catch (err) {
       setErrorMsg(err.message);
@@ -47,36 +136,9 @@ export default function PeopleView({ persons, onRefresh }) {
 
   const handleToggleConsent = async (person) => {
     setBusy(true);
-    setErrorMsg('');
-    setStatusMsg('');
     try {
-      const updated = await api.updatePerson(person.id, {
-        consent_given: !person.consent_given,
-      });
-      setStatusMsg(
-        updated.consent_given
-          ? `Consent enabled for ${updated.full_name}.`
-          : `Consent revoked for ${updated.full_name}; stored face embeddings removed.`
-      );
+      await api.updatePerson(person.id, { consent_given: !person.consent_given });
       await onRefresh();
-    } catch (err) {
-      setErrorMsg(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleEnrollFace = async (blob, sourceLabel) => {
-    if (!selectedPerson) return;
-    setBusy(true);
-    setErrorMsg('');
-    setStatusMsg('');
-    try {
-      const res = await api.enrollFace(selectedPerson.id, blob, sourceLabel);
-      setStatusMsg(res.message);
-      await onRefresh();
-    } catch (err) {
-      setErrorMsg(err.message);
     } finally {
       setBusy(false);
     }
@@ -84,205 +146,267 @@ export default function PeopleView({ persons, onRefresh }) {
 
   const handleDelete = async (person) => {
     setBusy(true);
-    setErrorMsg('');
     try {
       await api.deletePerson(person.id);
-      if (selectedPersonId === person.id) setSelectedPersonId('');
       await onRefresh();
-    } catch (err) {
-      setErrorMsg(err.message);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      {/* Left: Register Person + List */}
-      <div className="lg:col-span-6 space-y-6">
-        <form onSubmit={handleCreate} className="glass-card rounded-3xl p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <UserPlus className="w-5 h-5 text-cyan-600" />
-            <h2 className="text-lg font-semibold text-[#0B192C]">Register Person</h2>
-          </div>
+    <main className="content-page">
+      <div className="page-header">
+        <div>
+          <span className="eyebrow">Identity directory</span>
+          <h1>People, with permission.</h1>
+          <p>Manage enrolled profiles, explicit consent, and facial recognition access.</p>
+        </div>
+        <button type="button" className="primary-button" onClick={openNewEnrollment}>
+          <FigmaIcon name="plus" size={15} />
+          Add person
+        </button>
+      </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="text"
-              required
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Full name *"
-              className="rounded-xl bg-white border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-400"
-            />
-            <input
-              type="text"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              placeholder="Role (e.g., Founder)"
-              className="rounded-xl bg-white border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-400"
-            />
-          </div>
+      <div className="privacy-banner">
+        <div className="privacy-orbit">
+          <FigmaIcon name="shield" size={21} />
+        </div>
+        <div>
+          <strong>Biometric privacy is always visible.</strong>
+          <p>
+            Face enrollment requires explicit consent. Revoking consent immediately deletes stored
+            facial embeddings from SQLite.
+          </p>
+        </div>
+      </div>
 
+      <div className="directory-bar">
+        <div className="search-field">
+          <FigmaIcon name="search" size={16} />
           <input
-            type="text"
-            value={organization}
-            onChange={(e) => setOrganization(e.target.value)}
-            placeholder="Organization"
-            className="w-full rounded-xl bg-white border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-400"
+            aria-label="Search people"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search people or organizations"
           />
-
-          <textarea
-            rows={2}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Optional profile notes"
-            className="w-full rounded-xl bg-white border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-400"
-          />
-
-          <label className="flex items-start gap-2.5 text-xs text-slate-700 bg-cyan-50/60 border border-cyan-100 rounded-xl p-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={consentGiven}
-              onChange={(e) => setConsentGiven(e.target.checked)}
-              className="mt-0.5 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500"
-            />
-            <span>
-              <strong>Explicit Consent:</strong> This person has consented to face enrollment and
-              person-scoped memory storage.
-            </span>
-          </label>
-
-          <button
-            type="submit"
-            disabled={busy}
-            className="w-full py-2.5 rounded-xl text-sm font-medium bg-[#0B192C] text-white hover:bg-[#1E3A5F] disabled:opacity-50 transition cursor-pointer"
-          >
-            {busy ? 'Saving...' : 'Create Profile'}
-          </button>
-        </form>
-
-        <div className="glass-card rounded-3xl p-6 space-y-3">
-          <h3 className="text-base font-semibold text-[#0B192C]">Registered Profiles</h3>
-          <div className="space-y-2.5">
-            {persons.map((p) => {
-              const active = selectedPerson?.id === p.id;
-              return (
-                <div
-                  key={p.id}
-                  onClick={() => setSelectedPersonId(p.id)}
-                  className={`rounded-2xl p-4 border transition cursor-pointer ${
-                    active
-                      ? 'bg-cyan-50/70 border-cyan-300'
-                      : 'bg-white/70 border-slate-200/80 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-sm text-[#0B192C]">{p.full_name}</span>
-                        <span className="text-[11px] font-mono text-slate-400">{p.id}</span>
-                      </div>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {[p.role, p.organization].filter(Boolean).join(' · ') || 'No role set'}
-                      </p>
-                      <div className="flex flex-wrap gap-2 mt-2 text-[11px] text-slate-600">
-                        <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200">
-                          {p.embedding_count} face sample(s)
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200">
-                          {p.approved_memory_count} approved
-                        </span>
-                        {p.pending_memory_count > 0 && (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700">
-                            {p.pending_memory_count} pending
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleToggleConsent(p);
-                        }}
-                        title={p.consent_given ? 'Revoke consent' : 'Grant consent'}
-                        className={`p-2 rounded-xl border text-xs transition cursor-pointer ${
-                          p.consent_given
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                            : 'bg-slate-100 border-slate-200 text-slate-500'
-                        }`}
-                      >
-                        {p.consent_given ? (
-                          <ShieldCheck className="w-4 h-4" />
-                        ) : (
-                          <ShieldOff className="w-4 h-4" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDelete(p);
-                        }}
-                        title="Delete profile"
-                        className="p-2 rounded-xl border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 transition cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
         </div>
+        <span>
+          <b>{String(filtered.length).padStart(2, '0')}</b> enrolled profiles
+        </span>
       </div>
 
-      {/* Right: Face Enrollment */}
-      <div className="lg:col-span-6">
-        <div className="glass-card rounded-3xl p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <ScanFace className="w-5 h-5 text-cyan-600" />
-              <h2 className="text-lg font-semibold text-[#0B192C]">Face Enrollment</h2>
-            </div>
-            {selectedPerson && (
-              <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
-                {selectedPerson.full_name}
-              </span>
-            )}
-          </div>
+      <div className="people-list">
+        <div className="list-head">
+          <span>Person</span>
+          <span>Consent</span>
+          <span>Samples &amp; Memories</span>
+          <span />
+        </div>
 
-          {statusMsg && (
-            <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
-              {statusMsg}
+        {filtered.map((person, idx) => (
+          <article className="person-row" key={person.id}>
+            <div className="person-cell">
+              <div className={`list-avatar ${AVATAR_TONES[idx % AVATAR_TONES.length]}`}>
+                {getInitials(person.full_name)}
+              </div>
+              <div>
+                <strong>{person.full_name}</strong>
+                <small>
+                  {[person.role, person.organization].filter(Boolean).join(' · ') || person.id}
+                </small>
+              </div>
             </div>
-          )}
-          {errorMsg && (
-            <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
-              {errorMsg}
-            </div>
-          )}
 
-          {!selectedPerson ? (
-            <p className="text-sm text-slate-500">Select or register a person first.</p>
-          ) : !selectedPerson.consent_given ? (
-            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-800">
-              Face enrollment is locked for <strong>{selectedPerson.full_name}</strong> until
-              explicit consent is enabled using the shield button on their profile card.
-            </div>
-          ) : (
-            <WebcamCapture
-              onCapture={handleEnrollFace}
-              actionLabel={busy ? 'Enrolling...' : 'Enroll Face Sample'}
+            <button
+              type="button"
+              onClick={() => handleToggleConsent(person)}
               disabled={busy}
-            />
-          )}
-        </div>
+              className={`consent ${!person.consent_given ? 'due' : ''}`}
+              title="Click to toggle consent"
+            >
+              <i />
+              {person.consent_given ? 'Confirmed' : 'Consent required'}
+            </button>
+
+            <time>
+              {person.embedding_count} face sample(s) · {person.approved_memory_count} approved
+            </time>
+
+            <div className="person-actions">
+              <button
+                type="button"
+                className="ghost-icon"
+                title="Enroll face sample"
+                onClick={() => openExistingFaceEnroll(person)}
+              >
+                <FigmaIcon name="camera" size={15} />
+              </button>
+              <button
+                type="button"
+                className="ghost-icon"
+                title="Delete profile"
+                onClick={() => handleDelete(person)}
+                disabled={busy}
+              >
+                <FigmaIcon name="close" size={14} />
+              </button>
+            </div>
+          </article>
+        ))}
       </div>
-    </div>
+
+      <div className="manual-fallback">
+        <span>
+          <FigmaIcon name="users" size={17} />
+        </span>
+        <div>
+          <strong>Recognition not certain?</strong>
+          <p>Manual identity selection is always available in the live workspace.</p>
+        </div>
+        <button type="button" onClick={onOpenLive}>
+          Open selector
+        </button>
+      </div>
+
+      {enrolling && (
+        <div className="modal-backdrop" onMouseDown={() => setEnrolling(false)}>
+          <div className="enrollment-modal" onMouseDown={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setEnrolling(false)}
+              aria-label="Close modal"
+            >
+              <FigmaIcon name="close" size={18} />
+            </button>
+            <span className="eyebrow">
+              {targetPerson ? targetPerson.full_name : 'New enrollment'} · Step {step} of 4
+            </span>
+            <h2>
+              {step === 1
+                ? 'Who are you adding?'
+                : step === 2
+                ? 'Confirm clear consent.'
+                : step === 3
+                ? 'Capture enrollment samples.'
+                : 'Profile ready.'}
+            </h2>
+            <div className="steps">
+              {[1, 2, 3, 4].map((n) => (
+                <i key={n} className={n <= step ? 'active' : ''} />
+              ))}
+            </div>
+
+            {errorMsg && (
+              <p style={{ color: '#ff7d88', fontSize: '11px', marginBottom: '12px' }}>{errorMsg}</p>
+            )}
+            {statusMsg && (
+              <p style={{ color: '#73ddb0', fontSize: '11px', marginBottom: '12px' }}>{statusMsg}</p>
+            )}
+
+            {step === 1 && (
+              <div className="form-grid">
+                <label>
+                  Full name *
+                  <input
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Enter full name"
+                  />
+                </label>
+                <label>
+                  Role
+                  <input
+                    value={role}
+                    onChange={(e) => setRole(e.target.value)}
+                    placeholder="Professional role"
+                  />
+                </label>
+                <label className="wide">
+                  Organization
+                  <input
+                    value={organization}
+                    onChange={(e) => setOrganization(e.target.value)}
+                    placeholder="Organization"
+                  />
+                </label>
+              </div>
+            )}
+
+            {step === 2 && (
+              <div className="consent-panel">
+                <FigmaIcon name="shield" size={27} />
+                <h3>Explicit consent required</h3>
+                <p>
+                  The person must understand how their facial samples and approved memories will be
+                  stored in SQLite.
+                </p>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={consentChecked}
+                    onChange={(e) => setConsentChecked(e.target.checked)}
+                  />
+                  I confirm this person has provided explicit consent.
+                </label>
+              </div>
+            )}
+
+            {step === 3 && (
+              <div className="capture-panel">
+                <WebcamCapture
+                  onCapture={handleEnrollSample}
+                  actionLabel={busy ? 'Enrolling...' : 'Enroll sample'}
+                  disabled={busy}
+                />
+                <p style={{ marginTop: '12px' }}>
+                  Capture 1–3 clear angles in even lighting ({sampleCount} enrolled).
+                </p>
+                <div className="sample-dots">
+                  {[1, 2, 3].map((n) => (
+                    <i key={n} className={sampleCount >= n ? 'done' : ''} />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {step === 4 && (
+              <div className="success-panel">
+                <span>
+                  <FigmaIcon name="check" size={28} />
+                </span>
+                <h3>Enrollment complete</h3>
+                <p>
+                  {targetPerson?.full_name} now has {sampleCount} face sample(s) and can be
+                  recognized after verification.
+                </p>
+              </div>
+            )}
+
+            <div className="modal-actions">
+              {step > 1 && step < 4 && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setStep(step - 1)}
+                >
+                  Back
+                </button>
+              )}
+              <button
+                type="button"
+                className="primary-button"
+                disabled={busy}
+                onClick={handleModalContinue}
+              >
+                {step === 4 ? 'Done' : step === 3 ? 'Finish' : 'Continue'}
+                <FigmaIcon name="arrow" size={14} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
   );
 }

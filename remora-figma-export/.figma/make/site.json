@@ -1,0 +1,10 @@
+{
+  "description": "A personal memory assistant for professionals that recognizes consenting contacts, recalls approved context, and captures conversation highlights and follow-ups.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

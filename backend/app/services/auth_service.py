@@ -1,3 +1,4 @@
+
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -225,8 +226,6 @@ def require_owner(
             acc = get_session_account(conn, token)
             if acc:
                 return acc["id"]
-            if hmac.compare_digest(token.encode("utf-8"), settings.remora_owner_passcode.encode("utf-8")):
-                return DEFAULT_OWNER_ACCOUNT_ID
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

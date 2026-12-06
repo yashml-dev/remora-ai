@@ -1,5 +1,6 @@
 from pathlib import Path
 import secrets
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,9 +19,9 @@ class Settings(BaseSettings):
     database_path: str = ""
     models_dir: str = str(ROOT_DIR / "backend" / "models")
 
-    # Single-owner authentication
+    # Authentication & session signing
     remora_owner_passcode: str = "remora-local"
-    remora_session_secret: str = secrets.token_hex(32)
+    remora_session_secret: str = ""
     session_ttl_seconds: int = 86400 * 7
 
     # Face recognition thresholds (SFace cosine similarity)
@@ -37,6 +38,19 @@ class Settings(BaseSettings):
     llm_model: str = "llama3.2"
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @model_validator(mode="after")
+    def validate_session_secret(self) -> "Settings":
+        env = self.app_env.strip().lower()
+        secret = self.remora_session_secret.strip()
+        if env == "production":
+            if not secret or len(secret) < 16 or secret.startswith("change-me"):
+                raise ValueError(
+                    "REMORA_SESSION_SECRET must be set to a stable secret (>=16 chars) in production."
+                )
+        elif not secret:
+            self.remora_session_secret = secrets.token_hex(32)
+        return self
 
     @property
     def data_root(self) -> Path:

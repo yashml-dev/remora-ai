@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: remora-ai-backend
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: REMORA_DATA_DIR
+        value: /tmp/remora_data
+      - key: REMORA_SESSION_SECRET
+        generateValue: true
+      - key: AI_PROVIDER
+        value: local
+      - key: CORS_ORIGINS
+        value: https://your-app.streamlit.app

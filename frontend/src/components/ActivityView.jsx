@@ -8,7 +8,8 @@ function formatBytes(bytes = 0) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export default function ActivityView({ persons, onRestored }) {
+export default function ActivityView({ account, persons, onRestored }) {
+  const isPrimaryOwner = account?.id === 'acc_default_owner';
   const [section, setSection] = useState('sources'); // sources | commitments | sessions | artifacts | backups
   const [sources, setSources] = useState([]);
   const [sessions, setSessions] = useState([]);
@@ -36,9 +37,13 @@ export default function ActivityView({ persons, onRestored }) {
       setSessions(sess);
       setArtifacts(arts);
       setApprovedMemories(mems);
-      try {
-        setBackups(await api.listBackups());
-      } catch {
+      if (isPrimaryOwner) {
+        try {
+          setBackups(await api.listBackups());
+        } catch {
+          setBackups([]);
+        }
+      } else {
         setBackups([]);
       }
     } catch (err) {
@@ -48,7 +53,7 @@ export default function ActivityView({ persons, onRestored }) {
 
   useEffect(() => {
     loadAll();
-  }, [loadAll]);
+  }, [loadAll, isPrimaryOwner]);
 
   useEffect(() => {
     const q = search.trim();
@@ -171,15 +176,17 @@ export default function ActivityView({ persons, onRestored }) {
             and manage consistent SQLite + file backups.
           </p>
         </div>
-        <button
-          type="button"
-          className="primary-button"
-          disabled={busy}
-          onClick={handleCreateBackup}
-        >
-          <FigmaIcon name="shield" size={14} />
-          {busy ? 'Working...' : 'Create backup'}
-        </button>
+        {isPrimaryOwner && (
+          <button
+            type="button"
+            className="primary-button"
+            disabled={busy}
+            onClick={handleCreateBackup}
+          >
+            <FigmaIcon name="shield" size={14} />
+            {busy ? 'Working...' : 'Create backup'}
+          </button>
+        )}
       </div>
 
       {statusMsg && (
@@ -222,13 +229,15 @@ export default function ActivityView({ persons, onRestored }) {
           >
             Artifacts <span>{artifacts.length}</span>
           </button>
-          <button
-            type="button"
-            className={section === 'backups' ? 'active' : ''}
-            onClick={() => setSection('backups')}
-          >
-            Backups <span>{backups.length}</span>
-          </button>
+          {isPrimaryOwner && (
+            <button
+              type="button"
+              className={section === 'backups' ? 'active' : ''}
+              onClick={() => setSection('backups')}
+            >
+              Backups <span>{backups.length}</span>
+            </button>
+          )}
         </div>
 
         <div className="search-field small">

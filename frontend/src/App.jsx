@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, setUnauthorizedHandler } from './api/client';
 import { FigmaIcon } from './components/FigmaIcon';
+import LandingPage from './components/LandingPage';
+import OverviewView from './components/OverviewView';
 import RecognizeView from './components/RecognizeView';
 import PeopleView from './components/PeopleView';
 import IngestView from './components/IngestView';
 import ReviewView from './components/ReviewView';
 import ActivityView from './components/ActivityView';
+import SettingsView from './components/SettingsView';
 
-function AuthGate({ onUnlocked }) {
-  const [mode, setMode] = useState('login'); // login | register | forgot | recovery_shown
+function AuthGate({ initialMode = 'login', onBackLanding, onUnlocked }) {
+  const [mode, setMode] = useState(initialMode); // login | register | forgot | recovery_shown
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [securityCode, setSecurityCode] = useState('');
   const [confirmCode, setConfirmCode] = useState('');
   const [recoveryCodeInput, setRecoveryCodeInput] = useState('');
-  const [issuedRecovery, setIssuedRecovery] = useState(null); // { account, recovery_code }
+  const [issuedRecovery, setIssuedRecovery] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
@@ -95,21 +98,32 @@ function AuthGate({ onUnlocked }) {
     <div className="app-shell" style={{ display: 'grid', placeItems: 'center', padding: '24px' }}>
       <div className="ambient-light" />
       <div className="enrollment-modal" style={{ maxWidth: '440px', width: '100%', zIndex: 5 }}>
-        <div className="logo" style={{ marginBottom: '20px' }}>
-          <span className="logo-mark">
-            <span />
-          </span>
-          <span>REMORA</span>
-          <small>AI</small>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+          <div className="logo">
+            <span className="logo-mark">
+              <span />
+            </span>
+            <span>REMORA</span>
+            <small>AI</small>
+          </div>
+          {onBackLanding && (
+            <button
+              type="button"
+              onClick={onBackLanding}
+              style={{ background: 'none', border: 0, color: 'var(--muted)', fontSize: '11px', cursor: 'pointer' }}
+            >
+              Back
+            </button>
+          )}
         </div>
 
         {mode === 'recovery_shown' && issuedRecovery ? (
           <div>
             <span className="eyebrow">Account created</span>
-            <h2 style={{ font: '400 28px var(--serif)', margin: '10px 0 8px' }}>
+            <h2 style={{ fontSize: '24px', fontWeight: 700, margin: '10px 0 8px' }}>
               Save your recovery code.
             </h2>
-            <p style={{ color: 'var(--muted)', fontSize: '11px', lineHeight: 1.6 }}>
+            <p style={{ color: 'var(--muted)', fontSize: '12px', lineHeight: 1.6 }}>
               This one-time recovery code is shown only once. Store it safely in case you ever
               forget your security code.
             </p>
@@ -117,9 +131,9 @@ function AuthGate({ onUnlocked }) {
               style={{
                 margin: '16px 0',
                 padding: '12px 14px',
-                borderRadius: '6px',
-                background: '#0a111c',
-                border: '1px solid rgba(117,217,255,.35)',
+                borderRadius: '8px',
+                background: '#08090D',
+                border: '1px solid var(--line-cyan)',
                 fontFamily: 'var(--mono)',
                 fontSize: '13px',
                 color: 'var(--cyan)',
@@ -155,14 +169,14 @@ function AuthGate({ onUnlocked }) {
                 ? 'Account recovery'
                 : 'Private workspace'}
             </span>
-            <h2 style={{ font: '400 30px var(--serif)', margin: '10px 0 8px' }}>
+            <h2 style={{ fontSize: '26px', fontWeight: 700, margin: '10px 0 8px' }}>
               {mode === 'register'
                 ? 'Create an account.'
                 : mode === 'forgot'
                 ? 'Reset security code.'
                 : 'Sign in to Remora.'}
             </h2>
-            <p style={{ color: 'var(--muted)', fontSize: '11px', lineHeight: 1.6, margin: '0 0 18px' }}>
+            <p style={{ color: 'var(--muted)', fontSize: '12px', lineHeight: 1.6, margin: '0 0 18px' }}>
               {mode === 'register'
                 ? 'Each account has an isolated workspace for people, face embeddings, memories, and transcripts.'
                 : mode === 'forgot'
@@ -173,13 +187,13 @@ function AuthGate({ onUnlocked }) {
             {infoMsg && (
               <p
                 style={{
-                  color: '#73ddb0',
+                  color: 'var(--cyan)',
                   fontSize: '11px',
                   marginBottom: '14px',
                   padding: '10px',
-                  borderRadius: '6px',
-                  background: 'rgba(115,221,176,.08)',
-                  border: '1px solid rgba(115,221,176,.25)',
+                  borderRadius: '8px',
+                  background: 'rgba(67,224,213,.08)',
+                  border: '1px solid var(--line-cyan)',
                 }}
               >
                 {infoMsg}
@@ -313,8 +327,9 @@ function AuthGate({ onUnlocked }) {
 export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [authMode, setAuthMode] = useState(null); // null (landing) | 'login' | 'register'
   const [account, setAccount] = useState(null);
-  const [view, setView] = useState('camera');
+  const [view, setView] = useState('overview');
   const [persons, setPersons] = useState([]);
   const [health, setHealth] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -328,6 +343,7 @@ export default function App() {
     setAuthenticated(false);
     setAccount(null);
     setPersons([]);
+    setAuthMode(null);
   }, []);
 
   const refreshData = useCallback(async () => {
@@ -381,11 +397,17 @@ export default function App() {
   }
 
   if (!authenticated) {
+    if (!authMode) {
+      return <LandingPage onOpenAuth={(m) => setAuthMode(m)} />;
+    }
     return (
       <AuthGate
+        initialMode={authMode}
+        onBackLanding={() => setAuthMode(null)}
         onUnlocked={(acc) => {
           setAccount(acc);
           setAuthenticated(true);
+          setAuthMode(null);
         }}
       />
     );
@@ -394,67 +416,115 @@ export default function App() {
   const totalPending = persons.reduce((acc, p) => acc + (p.pending_memory_count || 0), 0);
 
   const items = [
-    { key: 'camera', label: 'Live', icon: 'camera' },
+    { key: 'overview', label: 'Overview', icon: 'activity' },
     { key: 'people', label: 'People', icon: 'users' },
-    { key: 'ingest', label: 'Ingest', icon: 'ingest' },
-    { key: 'memories', label: 'Memories', icon: 'memory', badge: totalPending },
-    { key: 'activity', label: 'Activity', icon: 'activity' },
+    { key: 'memories', label: 'Memory Library', icon: 'memory', badge: totalPending },
+    { key: 'documents', label: 'Documents', icon: 'ingest' },
+    { key: 'sessions', label: 'Sessions', icon: 'mic' },
+    { key: 'identity', label: 'Identity Recognition', icon: 'camera' },
+    { key: 'settings', label: 'Settings', icon: 'shield' },
   ];
 
   return (
     <div className="app-shell">
       <div className="ambient-light" />
 
-      <header className="topbar">
-        <div className="logo" aria-label="Remora AI">
-          <span className="logo-mark">
-            <span />
-          </span>
-          <span>REMORA</span>
-          <small>AI</small>
-        </div>
+      <div className="workspace-shell">
+        <aside className="sidebar" aria-label="Workspace sidebar">
+          <div className="logo" aria-label="Remora AI" style={{ paddingLeft: '6px' }}>
+            <span className="logo-mark">
+              <span />
+            </span>
+            <span>REMORA</span>
+            <small>AI</small>
+          </div>
 
-        <nav className="desktop-nav" aria-label="Primary">
-          {items.map((item) => (
+          <nav className="sidebar-nav">
+            {items.map((item) => (
+              <button
+                type="button"
+                key={item.key}
+                className={view === item.key ? 'active' : ''}
+                onClick={() => setView(item.key)}
+              >
+                <FigmaIcon name={item.icon} size={16} />
+                <span>{item.label}</span>
+                {item.badge > 0 && <span className="nav-badge">{item.badge}</span>}
+              </button>
+            ))}
+          </nav>
+
+          <div className="sidebar-footer">
+            <div style={{ padding: '4px 6px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 600 }}>{account?.full_name || 'Owner'}</div>
+              <div style={{ fontSize: '10px', color: 'var(--muted)' }}>{account?.email || ''}</div>
+            </div>
             <button
               type="button"
-              key={item.key}
-              className={view === item.key ? 'active' : ''}
-              onClick={() => setView(item.key)}
+              className="secondary-button"
+              onClick={handleLock}
+              style={{ width: '100%', padding: '8px 12px', fontSize: '11px' }}
             >
-              {item.label}
-              {item.badge > 0 && <span className="nav-badge">{item.badge}</span>}
+              <FigmaIcon name="shield" size={13} />
+              Sign out
             </button>
-          ))}
-        </nav>
+          </div>
+        </aside>
 
-        <div className="top-actions">
-          <button
-            type="button"
-            className="profile-button"
-            onClick={() => setView('people')}
-            aria-label="Open identity directory"
-          >
-            <span>{health?.face_models_ready ? 'ON' : '..'}</span>
-            <div>
-              <b>{account?.full_name || `${persons.length} Profile(s)`}</b>
-              <small>{account?.email || (health?.face_models_ready ? 'Vision ready' : 'Checking')}</small>
+        <div className="main-column">
+          <header className="compact-topbar">
+            <span className="eyebrow">
+              {items.find((i) => i.key === view)?.label || 'Workspace'}
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '11px', color: 'var(--muted)' }}>
+              <span>{persons.length} profile(s)</span>
+              <span>·</span>
+              <span style={{ color: health?.face_models_ready ? 'var(--cyan)' : 'var(--muted)' }}>
+                {health?.face_models_ready ? 'YuNet + SFace Ready' : 'Vision Offline'}
+              </span>
             </div>
-            <FigmaIcon name="chevron" size={14} />
-          </button>
+          </header>
 
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={handleLock}
-            title="Sign out"
-            style={{ padding: '7px 11px', fontSize: '10px' }}
-          >
-            <FigmaIcon name="shield" size={13} />
-            Sign out
-          </button>
+          {view === 'overview' && (
+            <OverviewView account={account} persons={persons} onNavigate={setView} />
+          )}
+          {view === 'identity' && (
+            <RecognizeView
+              persons={persons}
+              onNavigateReview={() => setView('memories')}
+              onSavedSource={refreshData}
+            />
+          )}
+          {view === 'people' && (
+            <PeopleView
+              persons={persons}
+              loadError={loadError}
+              onRefresh={refreshData}
+              onOpenLive={() => setView('identity')}
+            />
+          )}
+          {view === 'documents' && (
+            <IngestView
+              persons={persons}
+              onIngested={refreshData}
+              onOpenReview={() => setView('memories')}
+            />
+          )}
+          {view === 'memories' && <ReviewView persons={persons} onReviewed={refreshData} />}
+          {view === 'sessions' && (
+            <ActivityView account={account} persons={persons} onRestored={refreshData} />
+          )}
+          {view === 'settings' && (
+            <SettingsView
+              account={account}
+              health={health}
+              persons={persons}
+              onLogout={handleLock}
+              onNavigate={setView}
+            />
+          )}
         </div>
-      </header>
+      </div>
 
       <nav className="mobile-nav" aria-label="Mobile primary">
         {items.map((item) => (
@@ -464,38 +534,11 @@ export default function App() {
             className={view === item.key ? 'active' : ''}
             onClick={() => setView(item.key)}
           >
-            <FigmaIcon name={item.icon} size={17} />
-            <span>{item.label}</span>
+            <FigmaIcon name={item.icon} size={15} />
+            <span>{item.label === 'Memory Library' ? 'Memories' : item.label === 'Identity Recognition' ? 'Identity' : item.label}</span>
           </button>
         ))}
       </nav>
-
-      <div className="page-stage" key={view}>
-        {view === 'camera' && (
-          <RecognizeView
-            persons={persons}
-            onNavigateReview={() => setView('memories')}
-            onSavedSource={refreshData}
-          />
-        )}
-        {view === 'people' && (
-          <PeopleView
-            persons={persons}
-            loadError={loadError}
-            onRefresh={refreshData}
-            onOpenLive={() => setView('camera')}
-          />
-        )}
-        {view === 'ingest' && (
-          <IngestView
-            persons={persons}
-            onIngested={refreshData}
-            onOpenReview={() => setView('memories')}
-          />
-        )}
-        {view === 'memories' && <ReviewView persons={persons} onReviewed={refreshData} />}
-        {view === 'activity' && <ActivityView persons={persons} onRestored={refreshData} />}
-      </div>
     </div>
   );
 }

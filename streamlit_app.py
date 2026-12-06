@@ -4,7 +4,7 @@ import streamlit as st
 import remora_client as api
 
 st.set_page_config(
-    page_title="Remora AI — Never lose the context.",
+    page_title="Remora AI — Never Lose the Context.",
     page_icon="🧿",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -12,32 +12,64 @@ st.set_page_config(
 
 CUSTOM_CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Geist+Mono:wght@400;500&family=Manrope:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 
 .stApp {
-  background: radial-gradient(circle at 25% -10%, rgba(57, 133, 255, 0.16), transparent 40%),
-              linear-gradient(155deg, #090d15 0%, #080b12 64%, #0b1320 100%);
-  color: #f4f7fc;
-  font-family: 'Manrope', sans-serif;
+  background:
+    radial-gradient(ellipse 60% 45% at 20% 0%, rgba(148, 117, 255, 0.14), transparent 60%),
+    radial-gradient(ellipse 55% 45% at 85% 12%, rgba(57, 124, 255, 0.14), transparent 58%),
+    radial-gradient(ellipse 45% 40% at 50% 85%, rgba(67, 224, 213, 0.08), transparent 60%),
+    #08090D;
+  color: #F5F5F7;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+section[data-testid="stSidebar"] {
+  background: rgba(17, 19, 26, 0.85) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 h1, h2, h3 {
-  font-family: 'DM Serif Display', Georgia, serif !important;
-  letter-spacing: -0.02em;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.03em;
+  color: #F5F5F7;
 }
 
 .remora-eyebrow {
   font-family: 'Geist Mono', monospace;
-  font-size: 11px;
-  letter-spacing: 0.15em;
+  font-size: 10px;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: #a8ddf4;
+  color: #43E0D5;
+}
+
+.remora-hero-title {
+  font-size: 44px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  color: #F5F5F7;
+  margin: 12px 0 14px;
+}
+
+.remora-hero-title span {
+  color: #43E0D5;
 }
 
 .remora-card {
-  background: rgba(13, 23, 40, 0.72);
-  border: 1px solid rgba(168, 221, 244, 0.16);
-  border-radius: 12px;
+  background: rgba(17, 19, 26, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  padding: 18px 20px;
+  backdrop-filter: blur(18px);
+  margin-bottom: 14px;
+}
+
+.remora-card-cyan {
+  background: linear-gradient(145deg, rgba(20, 26, 38, 0.86), rgba(13, 16, 24, 0.9));
+  border: 1px solid rgba(67, 224, 213, 0.25);
+  border-radius: 14px;
   padding: 18px 20px;
   backdrop-filter: blur(18px);
   margin-bottom: 14px;
@@ -49,17 +81,30 @@ h1, h2, h3 {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border-radius: 99px;
-  border: 1px solid rgba(117, 217, 255, 0.3);
-  color: #75d9ff;
-  background: rgba(57, 133, 255, 0.12);
+  border: 1px solid rgba(67, 224, 213, 0.3);
+  color: #43E0D5;
+  background: rgba(67, 224, 213, 0.1);
+}
+
+.remora-badge-violet {
+  display: inline-block;
+  font-family: 'Geist Mono', monospace;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 3px 9px;
+  border-radius: 99px;
+  border: 1px solid rgba(148, 117, 255, 0.35);
+  color: #9475FF;
+  background: rgba(148, 117, 255, 0.12);
 }
 
 .remora-warning {
-  background: rgba(244, 189, 119, 0.08);
-  border: 1px solid rgba(244, 189, 119, 0.3);
-  border-radius: 10px;
+  background: rgba(244, 189, 119, 0.07);
+  border: 1px solid rgba(244, 189, 119, 0.26);
+  border-radius: 12px;
   padding: 10px 14px;
   font-size: 12px;
   color: #f4bd77;
@@ -87,81 +132,105 @@ def _handle_api_error(exc: api.RemoraAPIError) -> None:
 
 
 def render_auth_gate() -> None:
-    st.markdown('<div class="remora-eyebrow">REMORA AI · PRIVATE WORKSPACE</div>', unsafe_allow_html=True)
-    st.title("Never lose the context.")
-    st.caption("Sign in or create an isolated workspace connected to your Remora FastAPI backend.")
+    col_left, col_right = st.columns([1.1, 1], gap="large")
 
-    st.markdown(
-        '<div class="remora-warning">'
-        "<strong>Demo Hosting Notice:</strong> On free-tier Render hosting, backend storage is ephemeral "
-        "and may reset after inactivity or redeploys. Do not store sensitive production secrets or permanent personal data."
-        "</div>",
-        unsafe_allow_html=True,
-    )
+    with col_left:
+        st.markdown('<div class="remora-eyebrow">REMORA AI · PERSON-CENTRIC MEMORY</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="remora-hero-title">Never lose <span>the context</span> of a conversation.</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            '<p style="color:#A1A1AA;font-size:15px;line-height:1.65;max-width:500px;">'
+            "An AI-powered personal memory assistant that connects people, conversations and "
+            "meaningful information into searchable contextual memories."
+            "</p>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            '<div class="remora-card-cyan">'
+            '<span class="remora-badge">AI Memory</span> &nbsp; '
+            '<span class="remora-badge-violet">Face Recognition</span> &nbsp; '
+            '<span class="remora-badge">Human-Reviewed</span><br/><br/>'
+            '<small style="color:#A1A1AA;">'
+            "Every profile, face embedding, document, and memory is strictly isolated to your account. "
+            "Extracted memories remain pending until approved."
+            "</small></div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            '<div class="remora-warning">'
+            "<strong>Free-Tier Hosting Notice:</strong> Render Free backend storage is ephemeral and may "
+            "reset after inactivity or redeploys. Do not store sensitive real-world personal data."
+            "</div>",
+            unsafe_allow_html=True,
+        )
 
-    if st.session_state.get("recovery_banner"):
-        st.success("Account created! Save this one-time recovery code safely — it will not be shown again:")
-        st.code(st.session_state["recovery_banner"], language="text")
-        if st.button("I saved my recovery code — continue to workspace", type="primary"):
-            st.session_state["recovery_banner"] = None
-            st.rerun()
-        return
-
-    tab_login, tab_register, tab_reset = st.tabs(["Sign in", "Create account", "Forgot security code"])
-
-    with tab_login:
-        with st.form("login_form"):
-            email = st.text_input("Email address", placeholder="name@example.com")
-            code = st.text_input("Security code", type="password")
-            submitted = st.form_submit_button("Sign in", type="primary", use_container_width=True)
-        if submitted:
-            try:
-                res = api.login(email, code)
-                st.session_state["authenticated"] = True
-                st.session_state["account"] = res.get("account")
+    with col_right:
+        if st.session_state.get("recovery_banner"):
+            st.success("Account created! Save this one-time recovery code safely — it will not be shown again:")
+            st.code(st.session_state["recovery_banner"], language="text")
+            if st.button("I saved my recovery code — continue to workspace", type="primary", use_container_width=True):
+                st.session_state["recovery_banner"] = None
                 st.rerun()
-            except api.RemoraAPIError as exc:
-                st.error(str(exc))
+            return
 
-    with tab_register:
-        with st.form("register_form"):
-            full_name = st.text_input("Full name", placeholder="Your full name")
-            reg_email = st.text_input("Email address", placeholder="name@example.com")
-            reg_code = st.text_input("Security code (min 8 chars, letters & numbers)", type="password")
-            reg_confirm = st.text_input("Confirm security code", type="password")
-            reg_sub = st.form_submit_button("Create account", type="primary", use_container_width=True)
-        if reg_sub:
-            try:
-                res = api.register(full_name, reg_email, reg_code, reg_confirm)
-                st.session_state["authenticated"] = True
-                st.session_state["account"] = res.get("account")
-                st.session_state["recovery_banner"] = res.get("recovery_code")
-                st.rerun()
-            except api.RemoraAPIError as exc:
-                st.error(str(exc))
+        st.markdown('<div class="remora-eyebrow">PRIVATE WORKSPACE ACCESS</div>', unsafe_allow_html=True)
+        tab_login, tab_register, tab_reset = st.tabs(["Sign in", "Create account", "Forgot security code"])
 
-    with tab_reset:
-        with st.form("reset_form"):
-            r_email = st.text_input("Account email")
-            r_rec = st.text_input("One-time recovery code", placeholder="remora-rec-...")
-            r_new = st.text_input("New security code", type="password")
-            r_conf = st.text_input("Confirm new security code", type="password")
-            r_sub = st.form_submit_button("Reset security code", type="primary", use_container_width=True)
-        if r_sub:
-            try:
-                res = api.forgot_reset(r_email, r_rec, r_new, r_conf)
-                st.success(res.get("message", "Security code updated."))
-                if res.get("recovery_code"):
-                    st.info("New one-time recovery code (save safely):")
-                    st.code(res["recovery_code"], language="text")
-            except api.RemoraAPIError as exc:
-                st.error(str(exc))
+        with tab_login:
+            with st.form("login_form"):
+                email = st.text_input("Email address", placeholder="name@example.com")
+                code = st.text_input("Security code", type="password")
+                submitted = st.form_submit_button("Sign in", type="primary", use_container_width=True)
+            if submitted:
+                try:
+                    res = api.login(email, code)
+                    st.session_state["authenticated"] = True
+                    st.session_state["account"] = res.get("account")
+                    st.rerun()
+                except api.RemoraAPIError as exc:
+                    st.error(str(exc))
+
+        with tab_register:
+            with st.form("register_form"):
+                full_name = st.text_input("Full name", placeholder="Your full name")
+                reg_email = st.text_input("Email address", placeholder="name@example.com")
+                reg_code = st.text_input("Security code (min 8 chars, letters & numbers)", type="password")
+                reg_confirm = st.text_input("Confirm security code", type="password")
+                reg_sub = st.form_submit_button("Create account", type="primary", use_container_width=True)
+            if reg_sub:
+                try:
+                    res = api.register(full_name, reg_email, reg_code, reg_confirm)
+                    st.session_state["authenticated"] = True
+                    st.session_state["account"] = res.get("account")
+                    st.session_state["recovery_banner"] = res.get("recovery_code")
+                    st.rerun()
+                except api.RemoraAPIError as exc:
+                    st.error(str(exc))
+
+        with tab_reset:
+            with st.form("reset_form"):
+                r_email = st.text_input("Account email")
+                r_rec = st.text_input("One-time recovery code", placeholder="remora-rec-...")
+                r_new = st.text_input("New security code", type="password")
+                r_conf = st.text_input("Confirm new security code", type="password")
+                r_sub = st.form_submit_button("Reset security code", type="primary", use_container_width=True)
+            if r_sub:
+                try:
+                    res = api.forgot_reset(r_email, r_rec, r_new, r_conf)
+                    st.success(res.get("message", "Security code updated."))
+                    if res.get("recovery_code"):
+                        st.info("New one-time recovery code (save safely):")
+                        st.code(res["recovery_code"], language="text")
+                except api.RemoraAPIError as exc:
+                    st.error(str(exc))
 
 
 def render_dashboard(account: dict, persons: list, memories: list) -> None:
-    st.markdown('<div class="remora-eyebrow">WORKSPACE OVERVIEW</div>', unsafe_allow_html=True)
+    st.markdown('<div class="remora-eyebrow">COMMAND CENTRE</div>', unsafe_allow_html=True)
     st.header(f"Welcome, {account.get('full_name', 'Owner')}")
-    st.caption(f"Signed in as `{account.get('email', '')}` · Backend: `{api.get_backend_url()}`")
+    st.caption(f"Account: `{account.get('email', '')}` · Backend: `{api.get_backend_url()}`")
 
     pending = [m for m in memories if m["status"] == "pending"]
     approved = [m for m in memories if m["status"] == "approved"]
@@ -170,18 +239,29 @@ def render_dashboard(account: dict, persons: list, memories: list) -> None:
     c1.metric("Enrolled People", len(persons))
     c2.metric("Total Memories", len(memories))
     c3.metric("Pending Review", len(pending))
-    c4.metric("Approved Memories", len(approved))
+    c4.metric("Approved Context", len(approved))
 
     try:
         h = api.health()
         st.markdown(
-            f'<div class="remora-card"><span class="remora-badge">Backend Healthy</span> '
+            f'<div class="remora-card-cyan"><span class="remora-badge">Backend Healthy</span> '
             f'&nbsp; AI Provider: <code>{h.get("ai_provider")}</code> · '
-            f'Vision Models Ready: <code>{h.get("face_models_ready")}</code></div>',
+            f'YuNet + SFace Ready: <code>{h.get("face_models_ready")}</code></div>',
             unsafe_allow_html=True,
         )
     except api.RemoraAPIError as exc:
         st.warning(f"Health check warning: {exc}")
+
+    if pending:
+        st.subheader("Pending Memory Reviews")
+        person_map = {p["id"]: p["full_name"] for p in persons}
+        for m in pending[:4]:
+            st.markdown(
+                f'<div class="remora-card"><span class="remora-badge">{m["category"]}</span> '
+                f'<strong>{person_map.get(m["person_id"], m["person_id"])}</strong> · {m["memory_date"]}<br/>'
+                f'{m["content"]}</div>',
+                unsafe_allow_html=True,
+            )
 
 
 def render_people(persons: list) -> None:
@@ -217,59 +297,58 @@ def render_people(persons: list) -> None:
         return
 
     for p in persons:
-        with st.container():
-            st.markdown(
-                f'<div class="remora-card">'
-                f'<strong>{p["full_name"]}</strong> · <span class="remora-badge">'
-                f'{"Consent Confirmed" if p["consent_given"] else "Consent Required"}</span><br/>'
-                f'<small style="color:#8793a6;">{p.get("role","")} {("· " + p["organization"]) if p.get("organization") else ""} · '
-                f'{p["embedding_count"]} face sample(s) · {p["approved_memory_count"]} approved · {p["pending_memory_count"]} pending</small>'
-                f"</div>",
-                unsafe_allow_html=True,
-            )
-            with st.expander(f"Manage {p['full_name']}"):
-                with st.form(f"edit_{p['id']}"):
-                    e_name = st.text_input("Full name", value=p["full_name"])
-                    e_role = st.text_input("Role", value=p.get("role", ""))
-                    e_org = st.text_input("Organization", value=p.get("organization", ""))
-                    e_consent = st.checkbox("Consent given", value=bool(p["consent_given"]))
-                    c_save, c_del = st.columns([3, 1])
-                    if c_save.form_submit_button("Save changes", type="primary"):
-                        try:
-                            api.update_person(
-                                p["id"],
-                                {
-                                    "full_name": e_name,
-                                    "role": e_role,
-                                    "organization": e_org,
-                                    "consent_given": e_consent,
-                                },
-                            )
-                            st.success("Profile updated.")
-                            st.rerun()
-                        except api.RemoraAPIError as exc:
-                            _handle_api_error(exc)
-                    if c_del.form_submit_button("Delete profile"):
-                        try:
-                            api.delete_person(p["id"])
-                            st.rerun()
-                        except api.RemoraAPIError as exc:
-                            _handle_api_error(exc)
+        st.markdown(
+            f'<div class="remora-card">'
+            f'<strong>{p["full_name"]}</strong> &nbsp; '
+            f'<span class="remora-badge">{"Consent Confirmed" if p["consent_given"] else "Consent Required"}</span><br/>'
+            f'<small style="color:#A1A1AA;">{p.get("role","")} {("· " + p["organization"]) if p.get("organization") else ""} · '
+            f'{p["embedding_count"]} face sample(s) · {p["approved_memory_count"]} approved · {p["pending_memory_count"]} pending</small>'
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+        with st.expander(f"Manage {p['full_name']}"):
+            with st.form(f"edit_{p['id']}"):
+                e_name = st.text_input("Full name", value=p["full_name"])
+                e_role = st.text_input("Role", value=p.get("role", ""))
+                e_org = st.text_input("Organization", value=p.get("organization", ""))
+                e_consent = st.checkbox("Consent given", value=bool(p["consent_given"]))
+                c_save, c_del = st.columns([3, 1])
+                if c_save.form_submit_button("Save changes", type="primary"):
+                    try:
+                        api.update_person(
+                            p["id"],
+                            {
+                                "full_name": e_name,
+                                "role": e_role,
+                                "organization": e_org,
+                                "consent_given": e_consent,
+                            },
+                        )
+                        st.success("Profile updated.")
+                        st.rerun()
+                    except api.RemoraAPIError as exc:
+                        _handle_api_error(exc)
+                if c_del.form_submit_button("Delete profile"):
+                    try:
+                        api.delete_person(p["id"])
+                        st.rerun()
+                    except api.RemoraAPIError as exc:
+                        _handle_api_error(exc)
 
-                if p["consent_given"]:
-                    st.subheader("Face Enrollment (Snapshot)")
-                    snap = st.camera_input("Capture enrollment snapshot", key=f"cam_{p['id']}")
-                    up = st.file_uploader("Or upload clear face photo", type=["jpg", "jpeg", "png"], key=f"up_{p['id']}")
-                    img_source = snap or up
-                    if img_source and st.button("Enroll face sample", key=f"btn_enroll_{p['id']}"):
-                        try:
-                            res = api.enroll_face(p["id"], img_source.getvalue(), getattr(img_source, "name", "face.jpg"))
-                            st.success(res.get("message", "Enrolled."))
-                            st.rerun()
-                        except api.RemoraAPIError as exc:
-                            _handle_api_error(exc)
-                else:
-                    st.warning("Explicit consent must be enabled before enrolling a face.")
+            if p["consent_given"]:
+                st.subheader("Face Enrollment (Snapshot)")
+                snap = st.camera_input("Capture enrollment snapshot", key=f"cam_{p['id']}")
+                up = st.file_uploader("Or upload clear face photo", type=["jpg", "jpeg", "png"], key=f"up_{p['id']}")
+                img_source = snap or up
+                if img_source and st.button("Enroll face sample", key=f"btn_enroll_{p['id']}"):
+                    try:
+                        res = api.enroll_face(p["id"], img_source.getvalue(), getattr(img_source, "name", "face.jpg"))
+                        st.success(res.get("message", "Enrolled."))
+                        st.rerun()
+                    except api.RemoraAPIError as exc:
+                        _handle_api_error(exc)
+            else:
+                st.warning("Explicit consent must be enabled before enrolling a face.")
 
 
 def render_memories(persons: list, memories: list) -> None:
@@ -292,7 +371,7 @@ def render_memories(persons: list, memories: list) -> None:
             st.subheader(f"Search results ({len(srch.get('memories', []))} memories)")
             for m in srch.get("memories", []):
                 st.markdown(
-                    f'<div class="remora-card"><span class="remora-badge">{m["category"]}</span> '
+                    f'<div class="remora-card-cyan"><span class="remora-badge">{m["category"]}</span> '
                     f'<strong>{person_map.get(m["person_id"], m["person_id"])}</strong> · {m["memory_date"]}<br/>'
                     f'{m["content"]}</div>',
                     unsafe_allow_html=True,
@@ -315,10 +394,11 @@ def render_memories(persons: list, memories: list) -> None:
 
     for m in filtered:
         p_name = person_map.get(m["person_id"], m["person_id"])
+        status_badge = "remora-badge" if m["status"] == "approved" else "remora-badge-violet"
         st.markdown(
             f'<div class="remora-card">'
             f'<span class="remora-badge">{m["category"]}</span> '
-            f'<span class="remora-badge">{m["status"]}</span> &nbsp; '
+            f'<span class="{status_badge}">{m["status"]}</span> &nbsp; '
             f'<strong>{p_name}</strong> · {m["memory_date"]} · Source: {m.get("source_title") or m["source_id"]}<br/><br/>'
             f'{m["content"]}'
             f"</div>",
@@ -417,7 +497,7 @@ def render_documents(persons: list) -> None:
                 f'<div class="remora-card"><strong>{s["title"]}</strong> · '
                 f'<span class="remora-badge">{s["source_type"]}</span> · {s["interaction_date"]} · '
                 f'{person_map.get(s["person_id"], s["person_id"])}<br/>'
-                f'<small style="color:#8793a6;">{s["raw_content"][:240]}</small></div>',
+                f'<small style="color:#A1A1AA;">{s["raw_content"][:240]}</small></div>',
                 unsafe_allow_html=True,
             )
     except api.RemoraAPIError as exc:
@@ -483,7 +563,7 @@ def render_identity_snapshot() -> None:
                 else:
                     for m in approved[:5]:
                         st.markdown(
-                            f'<div class="remora-card"><span class="remora-badge">{m["category"]}</span> '
+                            f'<div class="remora-card-cyan"><span class="remora-badge">{m["category"]}</span> '
                             f'{m["memory_date"]} · {m.get("source_title","")}<br/>{m["content"]}</div>',
                             unsafe_allow_html=True,
                         )
@@ -517,12 +597,13 @@ def main() -> None:
         page = st.radio(
             "Navigation",
             [
-                "Dashboard",
+                "Overview",
                 "People",
                 "Memory Library",
                 "Documents & Sources",
                 "Sessions",
                 "Identity Snapshot",
+                "Settings",
             ],
         )
         st.divider()
@@ -545,7 +626,7 @@ def main() -> None:
         _handle_api_error(exc)
         return
 
-    if page == "Dashboard":
+    if page == "Overview":
         render_dashboard(account, persons, memories)
     elif page == "People":
         render_people(persons)
@@ -557,6 +638,36 @@ def main() -> None:
         render_sessions(persons)
     elif page == "Identity Snapshot":
         render_identity_snapshot()
+    elif page == "Settings":
+        render_settings(account, persons)
+
+
+def render_settings(account: dict, persons: list) -> None:
+    st.markdown('<div class="remora-eyebrow">WORKSPACE SETTINGS</div>', unsafe_allow_html=True)
+    st.header("Account & privacy controls.")
+
+    consented = sum(1 for p in persons if p.get("consent_given"))
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown(
+            f'<div class="remora-card"><span class="remora-badge">Account</span><br/><br/>'
+            f'<strong>{account.get("full_name", "Authenticated User")}</strong><br/>'
+            f'<small style="color:#A1A1AA;">Email: {account.get("email", "—")}<br/>'
+            f'Account ID: <code>{account.get("id", "—")}</code></small></div>',
+            unsafe_allow_html=True,
+        )
+    with c2:
+        st.markdown(
+            f'<div class="remora-card-cyan"><span class="remora-badge">Privacy &amp; Consent</span><br/><br/>'
+            f'<strong>{consented} of {len(persons)} profile(s) consented</strong><br/>'
+            f'<small style="color:#A1A1AA;">Raw webcam video and raw microphone audio are never stored. '
+            f'Backend URL: <code>{api.get_backend_url()}</code></small></div>',
+            unsafe_allow_html=True,
+        )
+
+    if st.button("Sign out & invalidate session", type="secondary"):
+        api.logout()
+        st.rerun()
 
 
 if __name__ == "__main__":

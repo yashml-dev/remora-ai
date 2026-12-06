@@ -1,261 +1,409 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ShieldCheck,
   ShieldAlert,
-  Search,
   Calendar,
   FileText,
   Sparkles,
+  CheckCircle2,
+  Loader2,
   UserCheck,
+  Search,
 } from 'lucide-react';
 import { api } from '../api/client';
 import WebcamCapture from './WebcamCapture';
 
-const CATEGORY_STYLES = {
-  fact: 'bg-sky-50 text-sky-700 border-sky-200',
-  discussion: 'bg-slate-100 text-slate-700 border-slate-200',
-  decision: 'bg-cyan-50 text-cyan-800 border-cyan-200',
-  commitment: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+const CATEGORY_BADGES = {
+  fact: 'bg-blue-500/15 text-blue-200 border-blue-400/30',
+  discussion: 'bg-slate-500/20 text-slate-200 border-slate-400/30',
+  decision: 'bg-cyan-500/15 text-cyan-200 border-cyan-400/30',
+  commitment: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/30',
 };
 
 export default function RecognizeView({ persons }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [recognition, setRecognition] = useState(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [statusState, setStatusState] = useState({
+    kind: 'idle', // idle | scanning | verifying | verified | withheld | error
+    label: 'Camera Idle',
+    detail: 'Start camera for automatic recognition or select a profile below.',
+  });
+  const [bbox, setBbox] = useState(null);
+  const [verifiedPerson, setVerifiedPerson] = useState(null);
   const [contextData, setContextData] = useState(null);
-  const [query, setQuery] = useState('');
+  const [loadingContext, setLoadingContext] = useState(false);
   const [manualPersonId, setManualPersonId] = useState('');
+  const [query, setQuery] = useState('');
 
-  const loadContext = async (personId, searchQuery = '') => {
-    const ctx = await api.retrieveContext(personId, searchQuery);
-    setContextData(ctx);
-  };
+  // Tracks consecutive consistent matches for live auto-recognition (requires >= 2)
+  const consecutiveMatchRef = useRef({ personId: null, count: 0 });
+  const activePersonIdRef = useRef(null);
 
-  const handleRecognize = async (blob) => {
-    setBusy(true);
-    setError('');
+  const fetchAndSetContext = useCallback(async (personId, searchQuery = '') => {
+    setLoadingContext(true);
     try {
-      const res = await api.recognizeFace(blob);
-      setRecognition(res);
-      if (res.matched && res.person) {
-        setManualPersonId(res.person.id);
-        await loadContext(res.person.id, query);
-      } else {
-        setContextData(null);
-      }
+      const ctx = await api.retrieveContext(personId, searchQuery);
+      setContextData(ctx);
     } catch (err) {
-      setError(err.message);
+      setStatusState({
+        kind: 'error',
+        label: 'Context Unavailable',
+        detail: err.message || 'Failed to retrieve approved context.',
+      });
     } finally {
-      setBusy(false);
+      setLoadingContext(false);
     }
-  };
+  }, []);
 
+  const clearVerifiedContext = useCallback(() => {
+    consecutiveMatchRef.current = { personId: null, count: 0 };
+    activePersonIdRef.current = null;
+    setVerifiedPerson(null);
+    setContextData(null);
+  }, []);
+
+  const handleCameraStateChange = useCallback(
+    (active) => {
+      setCameraActive(active);
+      setBbox(null);
+      if (active) {
+        setManualPersonId('');
+        clearVerifiedContext();
+        setStatusState({
+          kind: 'scanning',
+          label: 'Scanning',
+          detail: 'Looking for a consenting enrolled person...',
+        });
+      } else {
+        clearVerifiedContext();
+        setStatusState({
+          kind: 'idle',
+          label: 'Camera Idle',
+          detail: 'Camera stopped. Start camera or use manual fallback below.',
+        });
+      }
+    },
+    [clearVerifiedContext]
+  );
+
+  // Automatic recognition handler (called every ~2.5s while camera is active)
+  const handleAutoFrame = useCallback(
+    async (blob) => {
+      try {
+        const res = await api.recognizeFace(blob);
+        setBbox(res.bbox || null);
+
+        if (res.matched && res.person) {
+          const pid = res.person.id;
+          if (consecutiveMatchRef.current.personId === pid) {
+            consecutiveMatchRef.current.count += 1;
+          } else {
+            consecutiveMatchRef.current = { personId: pid, count: 1 };
+          }
+
+          const count = consecutiveMatchRef.current.count;
+          if (count < 2) {
+            setStatusState({
+              kind: 'verifying',
+              label: 'Verifying (1/2)',
+              detail: 'Confirming consistent identity match before showing context...',
+            });
+            return;
+          }
+
+          // >= 2 consistent matches verified
+          setVerifiedPerson(res.person);
+          setStatusState({
+            kind: 'verified',
+            label: `Verified · ${res.person.full_name}`,
+            detail: res.reason,
+          });
+
+          if (activePersonIdRef.current !== pid) {
+            activePersonIdRef.current = pid;
+            await fetchAndSetContext(pid, query);
+          }
+          return;
+        }
+
+        // Uncertain, ambiguous, unknown, or person left camera -> hide private context
+        clearVerifiedContext();
+        if (res.status === 'no_face') {
+          setStatusState({
+            kind: 'scanning',
+            label: 'Scanning',
+            detail: 'No face in frame. Waiting for enrolled person...',
+          });
+        } else {
+          setStatusState({
+            kind: 'withheld',
+            label: `Withheld (${res.status.replace('_', ' ')})`,
+            detail: res.reason,
+          });
+        }
+      } catch (err) {
+        clearVerifiedContext();
+        setBbox(null);
+        setStatusState({
+          kind: 'error',
+          label: 'Recognition Error',
+          detail: err.message || 'Network error during recognition.',
+        });
+      }
+    },
+    [clearVerifiedContext, fetchAndSetContext, query]
+  );
+
+  // Fallback: single uploaded photo recognition
+  const handlePhotoUpload = useCallback(
+    async (blob) => {
+      setManualPersonId('');
+      setBbox(null);
+      setStatusState({
+        kind: 'verifying',
+        label: 'Analyzing Photo',
+        detail: 'Checking uploaded image against consented profiles...',
+      });
+      try {
+        const res = await api.recognizeFace(blob);
+        if (res.matched && res.person) {
+          activePersonIdRef.current = res.person.id;
+          setVerifiedPerson(res.person);
+          setStatusState({
+            kind: 'verified',
+            label: `Verified · ${res.person.full_name}`,
+            detail: res.reason,
+          });
+          await fetchAndSetContext(res.person.id, query);
+        } else {
+          clearVerifiedContext();
+          setStatusState({
+            kind: 'withheld',
+            label: `Withheld (${res.status.replace('_', ' ')})`,
+            detail: res.reason,
+          });
+        }
+      } catch (err) {
+        clearVerifiedContext();
+        setStatusState({
+          kind: 'error',
+          label: 'Upload Error',
+          detail: err.message || 'Failed to analyze uploaded photo.',
+        });
+      }
+    },
+    [clearVerifiedContext, fetchAndSetContext, query]
+  );
+
+  // Fallback: manual profile selection
   const handleManualSelect = async (e) => {
     const pid = e.target.value;
     setManualPersonId(pid);
-    setError('');
-    setRecognition(null);
     if (!pid) {
-      setContextData(null);
+      clearVerifiedContext();
+      setStatusState({
+        kind: cameraActive ? 'scanning' : 'idle',
+        label: cameraActive ? 'Scanning' : 'Camera Idle',
+        detail: cameraActive
+          ? 'Looking for a consenting enrolled person...'
+          : 'Start camera or select a profile below.',
+      });
       return;
     }
-    setBusy(true);
-    try {
-      await loadContext(pid, query);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+
+    const person = persons.find((p) => p.id === pid) || null;
+    activePersonIdRef.current = pid;
+    setVerifiedPerson(person);
+    setStatusState({
+      kind: 'verified',
+      label: `Manual · ${person?.full_name || 'Selected'}`,
+      detail: 'Displaying approved context via manual profile selection.',
+    });
+    await fetchAndSetContext(pid, query);
   };
 
   const handleSearch = async (e) => {
     e.preventDefault();
-    const activeId = contextData?.person?.id || manualPersonId;
+    const activeId = verifiedPerson?.id || manualPersonId;
     if (!activeId) return;
-    setBusy(true);
-    try {
-      await loadContext(activeId, query);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+    await fetchAndSetContext(activeId, query);
   };
 
+  const approvedMemories = contextData?.memories || [];
+  const topMemories = approvedMemories.slice(0, 3);
+  const commitments = approvedMemories.filter((m) => m.category === 'commitment').slice(0, 2);
+
+  const badgeTone = {
+    idle: 'border-slate-700/80 bg-slate-950/75 text-slate-300',
+    scanning: 'border-blue-500/35 bg-slate-950/75 text-blue-200',
+    verifying: 'border-cyan-400/40 bg-slate-950/80 text-cyan-200',
+    verified: 'border-cyan-400/50 bg-slate-950/80 text-cyan-200',
+    withheld: 'border-amber-400/40 bg-amber-950/70 text-amber-200',
+    error: 'border-rose-400/40 bg-rose-950/75 text-rose-200',
+  }[statusState.kind];
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      {/* Left: Webcam & Identity Verification */}
-      <div className="lg:col-span-5 space-y-5">
-        <div className="glass-card rounded-3xl p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-semibold text-[#0B192C]">Identity Verification</h2>
-              <p className="text-xs text-slate-500">
-                Only consenting enrolled profiles are recognized. Uncertain matches are withheld.
-              </p>
+    <div className="space-y-4">
+      {/* Large Camera-First Workspace */}
+      <WebcamCapture
+        variant="hero"
+        autoRecognize={true}
+        intervalMs={2500}
+        onAutoFrame={handleAutoFrame}
+        onCapture={handlePhotoUpload}
+        onCameraStateChange={handleCameraStateChange}
+        bbox={bbox}
+        bboxVerified={statusState.kind === 'verified'}
+      >
+        {/* Top-Left Floating Recognition Status Pill */}
+        <div className="absolute top-4 left-4 z-20 max-w-sm pointer-events-none">
+          <div
+            className={`inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl border backdrop-blur-xl shadow-lg ${badgeTone}`}
+          >
+            {statusState.kind === 'verified' ? (
+              <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" />
+            ) : statusState.kind === 'withheld' || statusState.kind === 'error' ? (
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+            ) : statusState.kind === 'scanning' || statusState.kind === 'verifying' ? (
+              <Loader2 className="w-4 h-4 text-cyan-400 animate-spin shrink-0" />
+            ) : (
+              <Sparkles className="w-4 h-4 text-blue-400 shrink-0" />
+            )}
+            <div className="min-w-0">
+              <div className="text-xs font-semibold tracking-wide">{statusState.label}</div>
+              <div className="text-[11px] opacity-80 truncate">{statusState.detail}</div>
             </div>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-cyan-50 text-cyan-700 border border-cyan-100">
-              <Sparkles className="w-3.5 h-3.5" />
-              Live Vision
-            </span>
-          </div>
-
-          <WebcamCapture
-            onCapture={handleRecognize}
-            actionLabel={busy ? 'Recognizing...' : 'Recognize Person'}
-            disabled={busy}
-          />
-
-          {error && (
-            <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
-              {error}
-            </div>
-          )}
-
-          {recognition && (
-            <div
-              className={`rounded-2xl p-4 border ${
-                recognition.matched
-                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
-                  : 'bg-amber-50/80 border-amber-200 text-amber-950'
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                {recognition.matched ? (
-                  <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                ) : (
-                  <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                )}
-                <div className="space-y-1">
-                  <div className="text-sm font-semibold">
-                    {recognition.matched
-                      ? `Verified: ${recognition.person.full_name}`
-                      : `Access Withheld (${recognition.status.replace('_', ' ')})`}
-                  </div>
-                  <p className="text-xs opacity-85">{recognition.reason}</p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="pt-2 border-t border-slate-200/70">
-            <label className="block text-xs font-medium text-slate-600 mb-1.5">
-              Manual Identity Selection (Consented Profiles)
-            </label>
-            <select
-              value={manualPersonId}
-              onChange={handleManualSelect}
-              className="w-full rounded-xl bg-white border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-cyan-400"
-            >
-              <option value="">— Select a profile manually —</option>
-              {persons.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.full_name} {p.role ? `(${p.role})` : ''}
-                </option>
-              ))}
-            </select>
           </div>
         </div>
-      </div>
 
-      {/* Right: Contextual Memory Recall */}
-      <div className="lg:col-span-7">
-        <div className="glass-card rounded-3xl p-6 min-h-[520px] flex flex-col">
-          {!contextData ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-16">
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-cyan-50 to-emerald-50 border border-cyan-100 flex items-center justify-center text-cyan-600 mb-4 animate-pulse-ring">
-                <UserCheck className="w-7 h-7" />
+        {/* Floating Contextual Glass Flashcard (only rendered when identity is verified or manually selected) */}
+        {(verifiedPerson || loadingContext) && (
+          <div className="absolute bottom-4 right-4 left-4 sm:left-auto sm:w-[390px] z-20 glass-floating rounded-2xl p-4 text-slate-100 transition-all duration-300">
+            {loadingContext && !contextData ? (
+              <div className="flex items-center gap-3 py-4 text-xs text-slate-300">
+                <Loader2 className="w-4 h-4 text-cyan-400 animate-spin" />
+                <span>Retrieving approved memories...</span>
               </div>
-              <h3 className="text-base font-semibold text-[#0B192C]">
-                Awaiting Verified Identity
-              </h3>
-              <p className="text-sm text-slate-500 max-w-md mt-1.5">
-                Scan an enrolled person via webcam or select a profile manually to retrieve approved
-                facts, discussions, decisions, and commitments with dates and sources.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200/70">
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <h2 className="text-xl font-bold text-[#0B192C]">
-                      {contextData.person.full_name}
-                    </h2>
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      Consented
-                    </span>
-                  </div>
-                  <p className="text-sm text-slate-600 mt-0.5">
-                    {[contextData.person.role, contextData.person.organization]
-                      .filter(Boolean)
-                      .join(' · ') || 'Registered Profile'}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">{contextData.summary}</p>
-                </div>
-
-                <form onSubmit={handleSearch} className="flex items-center gap-2 w-full sm:w-auto">
-                  <div className="relative flex-1 sm:w-56">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Filter context..."
-                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-400"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="px-3.5 py-2 rounded-xl text-sm font-medium bg-[#0B192C] text-white hover:bg-[#1E3A5F] transition cursor-pointer"
-                  >
-                    Search
-                  </button>
-                </form>
-              </div>
-
-              {contextData.memories.length === 0 ? (
-                <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-6 text-center text-sm text-slate-500">
-                  No approved memories found for {contextData.person.full_name} yet. Add meeting
-                  notes or transcripts and approve extracted items.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {contextData.memories.map((mem) => (
-                    <div
-                      key={mem.id}
-                      className="glass-subtle rounded-2xl p-4 hover:border-cyan-300/70 transition"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border capitalize ${
-                            CATEGORY_STYLES[mem.category] || CATEGORY_STYLES.discussion
-                          }`}
-                        >
-                          {mem.category}
-                        </span>
-                        <div className="flex items-center gap-3 text-xs text-slate-500">
-                          <span className="inline-flex items-center gap-1">
-                            <Calendar className="w-3.5 h-3.5 text-cyan-600" />
-                            {mem.memory_date}
-                          </span>
-                          {mem.source_title && (
-                            <span className="inline-flex items-center gap-1">
-                              <FileText className="w-3.5 h-3.5 text-slate-400" />
-                              {mem.source_title}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <p className="text-sm text-[#0B192C] leading-relaxed">{mem.content}</p>
+            ) : contextData ? (
+              <div className="space-y-3">
+                {/* Identity Header */}
+                <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-white/10">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-semibold text-white">
+                        {contextData.person.full_name}
+                      </h3>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
+                        <UserCheck className="w-3 h-3" />
+                        Verified
+                      </span>
                     </div>
-                  ))}
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      {[contextData.person.role, contextData.person.organization]
+                        .filter(Boolean)
+                        .join(' · ') || 'Consented Profile'}
+                    </p>
+                  </div>
                 </div>
-              )}
-            </div>
-          )}
+
+                {/* Top 3 Relevant Approved Memories */}
+                {topMemories.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-2">
+                    No approved memories recorded yet for {contextData.person.full_name}.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {topMemories.map((mem) => (
+                      <div
+                        key={mem.id}
+                        className="rounded-xl bg-white/[0.04] border border-white/10 p-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                          <span
+                            className={`px-2 py-0.5 rounded-full border font-medium capitalize ${
+                              CATEGORY_BADGES[mem.category] || CATEGORY_BADGES.discussion
+                            }`}
+                          >
+                            {mem.category}
+                          </span>
+                          <div className="flex items-center gap-2 text-slate-400 truncate">
+                            <span className="inline-flex items-center gap-1">
+                              <Calendar className="w-3 h-3 text-cyan-400" />
+                              {mem.memory_date}
+                            </span>
+                            {mem.source_title && (
+                              <span className="inline-flex items-center gap-1 truncate max-w-[120px]">
+                                <FileText className="w-3 h-3 text-slate-500 shrink-0" />
+                                <span className="truncate">{mem.source_title}</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-xs text-slate-100 leading-relaxed">{mem.content}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Important Approved Commitments */}
+                {commitments.length > 0 && (
+                  <div className="pt-2 border-t border-white/10 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Approved Commitments
+                    </div>
+                    {commitments.map((c) => (
+                      <p key={c.id} className="text-[11px] text-slate-300 leading-snug pl-5">
+                        • {c.content}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </WebcamCapture>
+
+      {/* Subtle Bottom Controls: Manual Fallback & Context Filter */}
+      <div className="rounded-2xl bg-[#070E20]/85 border border-slate-800/80 p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 flex-1 min-w-[220px]">
+          <span className="text-xs font-medium text-slate-400 whitespace-nowrap">
+            Manual Fallback:
+          </span>
+          <select
+            value={manualPersonId}
+            onChange={handleManualSelect}
+            className="flex-1 max-w-xs rounded-xl bg-slate-900 border border-slate-700/80 px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-400/60"
+          >
+            <option value="">— Select a consented profile —</option>
+            {persons.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.full_name} {p.role ? `(${p.role})` : ''}
+              </option>
+            ))}
+          </select>
         </div>
+
+        {(verifiedPerson || manualPersonId) && (
+          <form onSubmit={handleSearch} className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter memories..."
+                className="pl-8 pr-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700/80 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400/60"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-3 py-1.5 rounded-xl text-xs font-medium bg-blue-600/25 text-cyan-300 border border-cyan-400/30 hover:bg-blue-600/35 transition cursor-pointer"
+            >
+              Filter
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );

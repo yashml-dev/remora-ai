@@ -2,53 +2,69 @@
 
 @layer base {
   :root {
-    --navy-primary: #0B192C;
-    --navy-secondary: #1E3A5F;
-    --ice-start: #F8FAFC;
-    --ice-mid: #EFF6FF;
-    --ice-end: #E0F2FE;
-    --accent-cyan: #06B6D4;
-    --accent-mint: #10B981;
+    --navy-deep: #040814;
+    --navy-mid: #091226;
+    --navy-surface: #0D1933;
+    --accent-blue: #2563EB;
+    --accent-cyan: #22D3EE;
   }
 
   body {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background: linear-gradient(135deg, #F8FAFC 0%, #EFF6FF 50%, #ECFEFF 100%);
+    background-color: #040814;
+    background-image:
+      radial-gradient(circle at 18% 12%, rgba(37, 99, 235, 0.18), transparent 42%),
+      radial-gradient(circle at 82% 85%, rgba(34, 211, 238, 0.12), transparent 40%),
+      linear-gradient(180deg, #040814 0%, #070E20 100%);
     min-height: 100vh;
-    color: #0B192C;
+    color: #E2E8F0;
   }
 }
 
+/* Subtle fine grain texture */
+.bg-grain::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Delicate architectural grid for camera workspace */
+.bg-tech-grid {
+  background-size: 32px 32px;
+  background-image:
+    linear-gradient(to right, rgba(56, 189, 248, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.05) 1px, transparent 1px);
+}
+
+/* Floating dark glassmorphism for RecognizeView contextual flashcard */
+.glass-floating {
+  background: rgba(7, 14, 32, 0.78);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  box-shadow:
+    0 20px 50px -12px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Light-frosted cards preserved for PeopleView, IngestView, and ReviewView readability */
 .glass-card {
-  background: rgba(255, 255, 255, 0.78);
+  background: rgba(248, 250, 252, 0.96);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  box-shadow: 0 10px 30px -10px rgba(11, 25, 44, 0.07), 0 1px 3px rgba(11, 25, 44, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  color: #0B192C;
+  box-shadow: 0 18px 40px -15px rgba(0, 0, 0, 0.45);
 }
 
 .glass-subtle {
-  background: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.78);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(203, 213, 225, 0.5);
-}
-
-@keyframes pulse-ring {
-  0% {
-    transform: scale(0.98);
-    opacity: 0.7;
-  }
-  50% {
-    transform: scale(1.02);
-    opacity: 0.35;
-  }
-  100% {
-    transform: scale(0.98);
-    opacity: 0.7;
-  }
-}
-
-.animate-pulse-ring {
-  animation: pulse-ring 2.8s ease-in-out infinite;
+  border: 1px solid rgba(203, 213, 225, 0.75);
+  color: #0B192C;
 }

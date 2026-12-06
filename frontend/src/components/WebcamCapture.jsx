@@ -9,8 +9,6 @@ export default function WebcamCapture({
   intervalMs = 2500,
   actionLabel = 'Capture sample',
   disabled = false,
-  bbox = null,
-  markerLabel = '',
   variant = 'default',
   children,
 }) {
@@ -20,7 +18,6 @@ export default function WebcamCapture({
   const inFlightRef = useRef(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
-  const [overlayBox, setOverlayBox] = useState(null);
   const [resolution, setResolution] = useState('LIVE');
 
   const captureBlob = useCallback(() => {
@@ -47,7 +44,6 @@ export default function WebcamCapture({
     }
     inFlightRef.current = false;
     setCameraActive(false);
-    setOverlayBox(null);
     if (onCameraStateChange) onCameraStateChange(false, null);
   }, [onCameraStateChange]);
 
@@ -112,36 +108,6 @@ export default function WebcamCapture({
     };
   }, [autoRecognize, cameraActive, intervalMs, onAutoFrame, captureBlob]);
 
-  // Compute horizontally mirrored bounding box aligned to object-cover video
-  useEffect(() => {
-    if (!bbox || !cameraActive || !videoRef.current) {
-      setOverlayBox(null);
-      return;
-    }
-    const video = videoRef.current;
-    const vidW = video.videoWidth;
-    const vidH = video.videoHeight;
-    const dispW = video.clientWidth;
-    const dispH = video.clientHeight;
-    if (!vidW || !vidH || !dispW || !dispH) {
-      setOverlayBox(null);
-      return;
-    }
-
-    const [x, y, w, h] = bbox;
-    const scale = Math.max(dispW / vidW, dispH / vidH);
-    const offsetX = (vidW * scale - dispW) / 2;
-    const offsetY = (vidH * scale - dispH) / 2;
-    const mirroredX = vidW - (x + w);
-
-    setOverlayBox({
-      left: mirroredX * scale - offsetX,
-      top: y * scale - offsetY,
-      width: w * scale,
-      height: h * scale,
-    });
-  }, [bbox, cameraActive]);
-
   const handleManualCapture = async () => {
     const blob = await captureBlob();
     if (blob && onCapture) {
@@ -172,21 +138,6 @@ export default function WebcamCapture({
           className={`camera-image ${cameraActive ? 'block' : 'hidden'}`}
         />
         <div className="camera-shade" />
-
-        {cameraActive && overlayBox && (
-          <div
-            className="face-marker"
-            style={{
-              left: `${overlayBox.left}px`,
-              top: `${overlayBox.top}px`,
-              width: `${overlayBox.width}px`,
-              height: `${overlayBox.height}px`,
-            }}
-          >
-            <i />
-            {markerLabel && <span>{markerLabel}</span>}
-          </div>
-        )}
 
         {children({ cameraActive, cameraError, resolution, startCamera, stopCamera, handleFileUpload })}
 

@@ -4,36 +4,41 @@
 **Last Updated:** 2026-12-06
 
 ## Current Status
-- **Active Stage:** Figma Frontend Integration (completed)
-- **Overall Progress:** Full Figma Make design system integrated into the React/Vite/Tailwind frontend and wired to the live FastAPI + SQLite + OpenCV YuNet/SFace backend.
+- **Active Stage:** Final MVP Completion & Product Advancement (completed)
+- **Overall Progress:** Full-stack, single-owner Remora AI MVP with Figma-aligned dark midnight-navy interface, live camera recognition, 10-second contextual flashcard, editable live transcription, atomic 8-category memory extraction, human review, person-specific timeline, workspace search, commitments tracking, and centralized persistent storage (`REMORA_DATA_DIR`).
 
 ## Architecture Overview
-- **Frontend (`frontend/`):** React 19 + Vite 6 + JavaScript + Tailwind CSS v4.
-  - Design system from `remora-figma-export`: dark midnight-navy (`#080b12`), `DM Serif Display` + `Manrope` + `Geist Mono`, electric blue (`#3985ff`) & cyan (`#75d9ff`) accents, subtle grain texture, responsive topbar + mobile bottom nav.
-  - Views:
-    - `RecognizeView.jsx` (`Live`): Real mirrored webcam stream (`scaleX(-1)` display-only, unflipped frames to backend), automatic 2.5s recognition with in-flight guard and 2-consistent-match verification, floating `.context-card` wired to `GET /api/context/{person_id}`, manual fallback selector, photo upload fallback, and `TranscriptPanel` using Web Speech API / note capture wired to `POST /api/sources`.
-    - `PeopleView.jsx` (`People`): SQLite-backed directory, consent toggling, 4-step enrollment modal wired to `POST /api/persons`, `PATCH /api/persons/{id}`, and `POST /api/identity/enroll/{id}`.
-    - `IngestView.jsx` (`Ingest`): Notes/transcript text & `.txt`/`.md` upload wired to `POST /api/sources` and `POST /api/sources/upload`.
-    - `ReviewView.jsx` (`Memories`): Pending/approved/rejected review, category filtering, inline edit, and `PATCH /api/memories/{id}/review`.
-    - `ActivityView.jsx` (`Activity`): Traceable source & approved memory timeline from `GET /api/sources` and `GET /api/memories?status=approved`.
-- **Backend (`backend/`):** Python 3.12.10 + FastAPI + Pydantic + SQLite (`data/remora.db`) + OpenCV YuNet & SFace (`backend/models/`). Unchanged.
+- **Frontend (`frontend/`):** React 19 + Vite 6 + JavaScript + Tailwind CSS v4 (`DM Serif Display`, `Manrope`, `Geist Mono`).
+  - `App.jsx`: Single-owner unlock screen (`api.authStatus()`, `api.login()`, `api.logout()`, `401` auto-lock).
+  - `RecognizeView.jsx` + `WebcamCapture.jsx`: Mirrored live webcam preview (`scaleX(-1)` display-only, raw unflipped frames to backend), no visible blue bounding rectangle, 2.5s polling with in-flight guard, 2-consistent-match verification, 10-second flashcard per continuous detection event with frame-leave debounce, manual fallback selector, photo upload fallback, and `TranscriptPanel` with Web Speech API + manual notes, segment deduplication, editable review before saving, and `api.saveSession()`.
+  - `PeopleView.jsx`: SQLite-backed directory with consent toggle, 4-step enrollment modal, and Person Timeline modal (`/api/persons/{id}/timeline`).
+  - `IngestView.jsx`: Text/notes ingestion + `.txt`/`.md`/`.pdf`/`.json`/`.csv` upload wired to `POST /api/sources` and `POST /api/sources/upload`.
+  - `ReviewView.jsx`: Pending/Approved/Rejected review across all 8+1 categories (`personal_fact`, `professional_info`, `skill`, `preference`, `fact`, `discussion`, `decision`, `commitment`, `followup`) with inline edit.
+  - `ActivityView.jsx`: Traceable archive with Sources, Commitments & Follow-ups (with completion toggle), Sessions (reopenable transcripts), Artifacts (authenticated download), Workspace Search (`/api/search`), and SQLite + storage Backups/Restore with explicit confirmation.
+- **Backend (`backend/`):** Python 3.12.10 + FastAPI + Pydantic + SQLite + OpenCV YuNet & SFace (`backend/models/`).
+  - `auth_service.py` / `api/auth.py`: HMAC-SHA256 `HttpOnly`, `SameSite=Lax` cookie authentication (`require_owner` on all private routers).
+  - `storage_service.py` / `api/storage.py`: Centralized `REMORA_DATA_DIR` (`data/remora.db`, `data/storage/persons/`, `data/storage/sessions/`, `data/temp/`, `data/backups/`).
+  - `extractor_service.py`: Atomic 8-category extraction (`LocalRuleExtractor` default + replaceable `GeminiExtractor` / `OpenAICompatibleExtractor`).
+  - `memory_service.py`: Source/session ingestion, deduplication, approval workflow, commitment completion, prioritized context retrieval, timeline, and SQLite search.
 
-## Dependencies
-- **Python (`.venv`, Python 3.12.10):** `fastapi`, `uvicorn[standard]`, `pydantic`, `pydantic-settings`, `python-multipart`, `opencv-python`, `numpy`, `httpx`, `python-dotenv`, `pytest`.
-- **Node.js (v26.14.0, npm 11.21.3):** `react`, `react-dom`, `vite`, `@vitejs/plugin-react`, `tailwindcss`, `@tailwindcss/vite`, `lucide-react`.
+## Environment Variables (`.env`)
+- `REMORA_DATA_DIR=./data`
+- `REMORA_OWNER_PASSCODE` (owner unlock passcode; change from default before sharing)
+- `REMORA_SESSION_SECRET` (HMAC signing secret)
+- `FACE_MATCH_THRESHOLD=0.45`, `FACE_AMBIGUITY_MARGIN=0.06`
+- `AI_PROVIDER=local` (`local`, `gemini`, `openai_compatible`)
 
-## Commands
-- **Backend dev:** `.\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --reload --port 8000`
-- **Frontend dev:** `cd frontend; npm run dev`
+## Local Run Commands
+- **Backend:** `.\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --reload --port 8000`
+- **Frontend:** `cd frontend; npm run dev`
 - **Frontend build:** `cd frontend; npm run build`
 
-## Completed Work
-- Integrated Figma design system (`index.css`, `index.html`, `favicon.png`, `FigmaIcon.jsx`, `App.jsx`, `WebcamCapture.jsx`, `RecognizeView.jsx`, `PeopleView.jsx`, `IngestView.jsx`, `ReviewView.jsx`, `ActivityView.jsx`) with real backend APIs.
-- Replaced all Figma mock data, timed states, and static demo feed image with live webcam & SQLite/FastAPI integrations.
-
 ## Verification Results
-- `npm run build` in `frontend/` passed (exit code 0, built in 1.56s).
-- Backend APIs (`health`, `persons`, `identity`, `sources`, `memories`, `context`) preserved without modification.
+- `npm run build` in `frontend/` passed (`1.37s`).
+- `init_db()` idempotency & migration verified on `data/remora.db` with all existing records preserved.
+- `verify_final_mvp.py` verified auth, consent enforcement, atomic extraction, document upload/download, session persistence/reopening, memory review/isolation, commitment completion, timeline, search, and backup/restore.
 
-## Errors / Blockers
-- Live webcam streaming & Web Speech API behavior require testing in a local browser with camera/microphone permissions.
+## Known Limitations
+- Live physical webcam & browser Web Speech API require manual testing in a local browser with camera/microphone permissions; Web Speech API may send audio to the browser vendor's speech service (never stored locally as raw audio).
+- Single-owner passcode authentication only (no multi-tenant accounts).
+- ChromaDB / vector search and conversational voice Q&A are deferred for future iterations.

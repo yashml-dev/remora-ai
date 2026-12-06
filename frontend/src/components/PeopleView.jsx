@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { FigmaIcon } from './FigmaIcon';
 import WebcamCapture from './WebcamCapture';
@@ -12,11 +12,30 @@ function getInitials(name = '') {
 
 const AVATAR_TONES = ['', 'cyan', 'violet'];
 
-export default function PeopleView({ persons, onRefresh, onOpenLive }) {
+export default function PeopleView({ persons, loadError, onRefresh, onOpenLive }) {
   const [search, setSearch] = useState('');
   const [enrolling, setEnrolling] = useState(false);
   const [step, setStep] = useState(1);
   const [targetPerson, setTargetPerson] = useState(null);
+  const [timelineData, setTimelineData] = useState(null);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+
+  useEffect(() => {
+    if (onRefresh) onRefresh();
+  }, [onRefresh]);
+
+  const openTimeline = async (person) => {
+    setTimelineLoading(true);
+    setErrorMsg('');
+    try {
+      const data = await api.personTimeline(person.id);
+      setTimelineData(data);
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to load person timeline.');
+    } finally {
+      setTimelineLoading(false);
+    }
+  };
 
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState('');
@@ -196,64 +215,88 @@ export default function PeopleView({ persons, onRefresh, onOpenLive }) {
         </span>
       </div>
 
+      {(loadError || errorMsg) && (
+        <p style={{ color: '#ff7d88', fontSize: '11px', marginBottom: '12px' }}>
+          {loadError || errorMsg}
+        </p>
+      )}
+
       <div className="people-list">
         <div className="list-head">
           <span>Person</span>
           <span>Consent</span>
-          <span>Samples &amp; Memories</span>
+          <span>Samples, Sources &amp; Memories</span>
           <span />
         </div>
 
-        {filtered.map((person, idx) => (
-          <article className="person-row" key={person.id}>
-            <div className="person-cell">
-              <div className={`list-avatar ${AVATAR_TONES[idx % AVATAR_TONES.length]}`}>
-                {getInitials(person.full_name)}
+        {filtered.length === 0 ? (
+          <p style={{ color: 'var(--muted)', fontSize: '12px', padding: '24px 0' }}>
+            {persons.length === 0
+              ? 'No profiles registered yet. Click “Add person” to enroll someone.'
+              : 'No profiles match your search.'}
+          </p>
+        ) : (
+          filtered.map((person, idx) => (
+            <article className="person-row" key={person.id}>
+              <div className="person-cell">
+                <div className={`list-avatar ${AVATAR_TONES[idx % AVATAR_TONES.length]}`}>
+                  {getInitials(person.full_name)}
+                </div>
+                <div>
+                  <strong>{person.full_name}</strong>
+                  <small>
+                    {[person.role, person.organization].filter(Boolean).join(' · ') || person.id}
+                  </small>
+                </div>
               </div>
-              <div>
-                <strong>{person.full_name}</strong>
-                <small>
-                  {[person.role, person.organization].filter(Boolean).join(' · ') || person.id}
-                </small>
-              </div>
-            </div>
 
-            <button
-              type="button"
-              onClick={() => handleToggleConsent(person)}
-              disabled={busy}
-              className={`consent ${!person.consent_given ? 'due' : ''}`}
-              title="Click to toggle consent"
-            >
-              <i />
-              {person.consent_given ? 'Confirmed' : 'Consent required'}
-            </button>
-
-            <time>
-              {person.embedding_count} face sample(s) · {person.approved_memory_count} approved
-            </time>
-
-            <div className="person-actions">
               <button
                 type="button"
-                className="ghost-icon"
-                title="Enroll face sample"
-                onClick={() => openExistingFaceEnroll(person)}
-              >
-                <FigmaIcon name="camera" size={15} />
-              </button>
-              <button
-                type="button"
-                className="ghost-icon"
-                title="Delete profile"
-                onClick={() => handleDelete(person)}
+                onClick={() => handleToggleConsent(person)}
                 disabled={busy}
+                className={`consent ${!person.consent_given ? 'due' : ''}`}
+                title="Click to toggle consent"
               >
-                <FigmaIcon name="close" size={14} />
+                <i />
+                {person.consent_given ? 'Confirmed' : 'Consent required'}
               </button>
-            </div>
-          </article>
-        ))}
+
+              <time>
+                {person.embedding_count} face(s) · {person.source_count} source(s) ·{' '}
+                {person.approved_memory_count} approved · {person.pending_memory_count} pending
+              </time>
+
+              <div className="person-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  style={{ padding: '6px 9px', fontSize: '9px' }}
+                  title="View person timeline"
+                  onClick={() => openTimeline(person)}
+                >
+                  {timelineLoading ? '...' : 'Timeline'}
+                </button>
+                <button
+                  type="button"
+                  className="ghost-icon"
+                  title="Enroll face sample"
+                  onClick={() => openExistingFaceEnroll(person)}
+                >
+                  <FigmaIcon name="camera" size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="ghost-icon"
+                  title="Delete profile"
+                  onClick={() => handleDelete(person)}
+                  disabled={busy}
+                >
+                  <FigmaIcon name="close" size={14} />
+                </button>
+              </div>
+            </article>
+          ))
+        )}
       </div>
 
       <div className="manual-fallback">
@@ -402,6 +445,101 @@ export default function PeopleView({ persons, onRefresh, onOpenLive }) {
               >
                 {step === 4 ? 'Done' : step === 3 ? 'Finish' : 'Continue'}
                 <FigmaIcon name="arrow" size={14} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {timelineData && (
+        <div className="modal-backdrop" onMouseDown={() => setTimelineData(null)}>
+          <div
+            className="enrollment-modal"
+            style={{ width: 'min(720px, 100%)' }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setTimelineData(null)}
+              aria-label="Close timeline"
+            >
+              <FigmaIcon name="close" size={18} />
+            </button>
+            <span className="eyebrow">Person memory timeline</span>
+            <h2>{timelineData.person.full_name}</h2>
+            <p style={{ color: 'var(--muted)', fontSize: '11px', marginBottom: '18px' }}>
+              {timelineData.sources.length} source(s) · {timelineData.sessions.length} session(s) ·{' '}
+              {timelineData.memories.length} approved memory item(s)
+            </p>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxHeight: '55svh', overflowY: 'auto' }}>
+              <div>
+                <span className="eyebrow" style={{ color: 'var(--cyan)' }}>
+                  Approved memories
+                </span>
+                {timelineData.memories.length === 0 ? (
+                  <p style={{ color: 'var(--muted)', fontSize: '11px', marginTop: '6px' }}>
+                    No approved memories yet.
+                  </p>
+                ) : (
+                  timelineData.memories.map((m) => (
+                    <div
+                      key={m.id}
+                      style={{
+                        marginTop: '8px',
+                        padding: '10px 12px',
+                        border: '1px solid var(--line)',
+                        borderRadius: '6px',
+                        background: 'rgba(255,255,255,.02)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px', color: 'var(--cyan)', fontFamily: 'var(--mono)' }}>
+                        <span>{m.category.replace('_', ' ').toUpperCase()}</span>
+                        <span style={{ color: 'var(--muted)' }}>
+                          {m.memory_date} · {m.source_title || m.source_id}
+                        </span>
+                      </div>
+                      <p style={{ margin: '5px 0 0', fontSize: '12px', color: 'var(--white)' }}>
+                        {m.content}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div>
+                <span className="eyebrow" style={{ color: 'var(--cyan)' }}>
+                  Sources &amp; sessions
+                </span>
+                {timelineData.sources.map((s) => (
+                  <div
+                    key={s.id}
+                    style={{
+                      marginTop: '8px',
+                      padding: '10px 12px',
+                      border: '1px solid var(--line)',
+                      borderRadius: '6px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px' }}>
+                      <b>{s.title}</b>
+                      <span style={{ color: 'var(--muted)', fontFamily: 'var(--mono)' }}>
+                        {s.interaction_date} · {s.source_type}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => setTimelineData(null)}
+              >
+                Close
               </button>
             </div>
           </div>

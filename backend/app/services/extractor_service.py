@@ -14,6 +14,9 @@ class ExtractedItem:
     category: MemoryCategory
     content: str
     confidence: float
+    owner_actor: str = ""
+    target_person: str = ""
+    due_date: str = ""
 
 
 class MemoryExtractor(Protocol):
@@ -24,58 +27,171 @@ class MemoryExtractor(Protocol):
 
 
 class LocalRuleExtractor:
-    """Deterministic, zero-hallucination sentence classifier for notes & transcripts."""
+    """Deterministic, zero-hallucination atomic memory extractor for notes, resumes & transcripts."""
 
     provider_name = "local-deterministic"
 
+    _HEADING_ONLY = {
+        "summary",
+        "professional summary",
+        "profile",
+        "about",
+        "about me",
+        "experience",
+        "work experience",
+        "education",
+        "skills",
+        "technical skills",
+        "core competencies",
+        "projects",
+        "key projects",
+        "certifications",
+        "achievements",
+        "awards",
+        "contact",
+        "contact information",
+        "interests",
+        "languages",
+        "references",
+        "objective",
+        "overview",
+        "agenda",
+        "notes",
+        "transcript",
+    }
+
     _COMMITMENT_PATTERNS = (
-        r"\b(i will|i'll|we will|we'll|will send|will share|will follow up|will deliver|will prepare|will build|will schedule)\b",
-        r"\b(commit|committed|promise|promised|action item|follow-up|follow up|by tomorrow|by next week|by friday|by monday)\b",
+        r"\b(i will|i'll|we will|we'll|will send|will share|will deliver|will prepare|will build|will ship|will provide)\b",
+        r"\b(commit|committed|promise|promised)\b",
+    )
+    _FOLLOWUP_PATTERNS = (
+        r"\b(follow-up|follow up|action item|next step|todo|to-do|need to|should schedule|will schedule|will check in|revisit)\b",
     )
     _DECISION_PATTERNS = (
         r"\b(decided|agreed|approved|finalized|confirmed|settled on|chose|chosen|going with|locked in)\b",
     )
-    _FACT_PATTERNS = (
-        r"\b(founder|co-founder|ceo|cto|engineer|designer|works at|working on|based in|from |graduated|specializes|focuses on|prefers|built|created|leads)\b",
-        r"\b(my name is|i am |i'm |role is)\b",
+    _PREFERENCE_PATTERNS = (
+        r"\b(prefer|prefers|preferred|likes|dislikes|favorite|favourite|interested in|enjoys)\b",
+    )
+    _SKILL_PATTERNS = (
+        r"\b(skills?|proficient in|expertise in|experienced in|technologies|tech stack|frameworks?|languages?:|tools?:)\b",
+        r"\b(python|javascript|typescript|react|fastapi|sqlite|opencv|docker|sql|node\.js|tailwind|pytorch|tensorflow)\b",
+    )
+    _PROFESSIONAL_PATTERNS = (
+        r"\b(founder|co-founder|ceo|cto|engineer|developer|designer|manager|advisor|intern|analyst|architect)\b",
+        r"\b(works at|working at|worked at|employed at|b\.tech|bachelor|master|m\.tech|b\.sc|m\.sc|university|college|institute|degree|graduated)\b",
+    )
+    _PERSONAL_PATTERNS = (
+        r"\b(my name is|born in|lives in|based in|located in|from [A-Z][a-z]+|phone|mobile|email|linkedin|github)\b",
+        r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}",
+        r"\+?\d[\d\s\-()]{7,}\d",
+    )
+    _DUE_DATE_PATTERN = re.compile(
+        r"\b(by (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next week|end of week|eod|eow)|\d{4}-\d{2}-\d{2})\b",
+        re.IGNORECASE,
     )
 
+    @classmethod
+    def _is_heading(cls, line: str) -> bool:
+        stripped = re.sub(r"[:\-–—•*#]+$", "", line).strip().lower()
+        if stripped in cls._HEADING_ONLY:
+            return True
+        words = stripped.split()
+        # Short all-caps lines without punctuation are usually section headers
+        if len(words) <= 3 and line.isupper() and "@" not in line and not any(c.isdigit() for c in line):
+            return True
+        return False
+
+    @staticmethod
+    def _split_atomic_chunks(text: str) -> list[str]:
+        chunks: list[str] = []
+        # First split by newlines, then by pipe/bullet separators, then sentence boundaries
+        for line in re.split(r"[\r\n]+", text.strip()):
+            line = line.strip().lstrip("-*•# ").strip()
+            if not line:
+                continue
+            # Split pipe-delimited contact/header rows into atomic parts
+            if "|" in line:
+                parts = [p.strip() for p in line.split("|") if p.strip()]
+                chunks.extend(parts)
+                continue
+            # Split sentence boundaries
+            for sent in re.split(r"(?<=[.!?])\s+", line):
+                s = sent.strip()
+                if s:
+                    chunks.append(s)
+        return chunks
+
     def extract(self, text: str, person_name: str) -> list[ExtractedItem]:
-        # Split by newlines or sentence boundaries while preserving meaningful clauses
-        raw_chunks = re.split(r"[\r\n]+|(?<=[.!?])\s+", text.strip())
+        chunks = self._split_atomic_chunks(text)
         items: list[ExtractedItem] = []
         seen: set[str] = set()
 
-        for chunk in raw_chunks:
+        for chunk in chunks:
             cleaned = chunk.strip().lstrip("-*• ").strip()
-            if len(cleaned) < 12:
+            if len(cleaned) < 6 or self._is_heading(cleaned):
                 continue
-            # Skip pure greetings or filler
+
             lower = cleaned.lower()
             if lower in {"hi", "hello", "hey", "thanks", "thank you", "bye", "goodbye"}:
                 continue
 
+            # Expand explicit "Skills: Python, React, FastAPI" into clean skill record
             norm_key = re.sub(r"\s+", " ", lower)
             if norm_key in seen:
                 continue
             seen.add(norm_key)
 
             category: MemoryCategory = "discussion"
-            confidence = 0.78
+            confidence = 0.76
+            owner_actor = ""
+            due_date = ""
 
             if any(re.search(pat, lower) for pat in self._COMMITMENT_PATTERNS):
                 category = "commitment"
-                confidence = 0.88
+                confidence = 0.89
+                owner_actor = person_name
+                m_due = self._DUE_DATE_PATTERN.search(cleaned)
+                if m_due:
+                    due_date = m_due.group(1)
+            elif any(re.search(pat, lower) for pat in self._FOLLOWUP_PATTERNS):
+                category = "followup"
+                confidence = 0.87
+                owner_actor = person_name
+                m_due = self._DUE_DATE_PATTERN.search(cleaned)
+                if m_due:
+                    due_date = m_due.group(1)
             elif any(re.search(pat, lower) for pat in self._DECISION_PATTERNS):
                 category = "decision"
                 confidence = 0.86
-            elif any(re.search(pat, lower) for pat in self._FACT_PATTERNS):
-                category = "fact"
+            elif any(re.search(pat, lower) for pat in self._PREFERENCE_PATTERNS):
+                category = "preference"
                 confidence = 0.84
+            elif any(re.search(pat, lower) for pat in self._PERSONAL_PATTERNS):
+                category = "personal_fact"
+                confidence = 0.85
+            elif any(re.search(pat, lower) for pat in self._SKILL_PATTERNS):
+                category = "skill"
+                confidence = 0.83
+            elif any(re.search(pat, lower) for pat in self._PROFESSIONAL_PATTERNS):
+                category = "professional_info"
+                confidence = 0.84
+            elif len(cleaned.split()) < 4:
+                # Skip stray 2-3 word fragments that are not facts/skills/contacts
+                continue
 
-            items.append(ExtractedItem(category=category, content=cleaned, confidence=confidence))
+            items.append(
+                ExtractedItem(
+                    category=category,
+                    content=cleaned,
+                    confidence=confidence,
+                    owner_actor=owner_actor,
+                    target_person=person_name if category in ("commitment", "followup") else "",
+                    due_date=due_date,
+                )
+            )
 
-        return items[:25]
+        return items[:35]
 
 
 def _parse_llm_json(raw_text: str) -> list[ExtractedItem]:
@@ -83,7 +199,16 @@ def _parse_llm_json(raw_text: str) -> list[ExtractedItem]:
     if not match:
         return []
     data = json.loads(match.group(0))
-    valid_categories = {"fact", "discussion", "decision", "commitment"}
+    valid_categories = {
+        "personal_fact",
+        "professional_info",
+        "skill",
+        "preference",
+        "discussion",
+        "decision",
+        "commitment",
+        "followup",
+    }
     results: list[ExtractedItem] = []
     for entry in data:
         if not isinstance(entry, dict):
@@ -92,21 +217,31 @@ def _parse_llm_json(raw_text: str) -> list[ExtractedItem]:
         content = str(entry.get("content", "")).strip()
         if cat not in valid_categories or len(content) < 6:
             continue
-        conf = float(entry.get("confidence", 0.85))
-        conf = max(0.0, min(1.0, conf))
-        results.append(ExtractedItem(category=cat, content=content, confidence=conf))  # type: ignore[arg-type]
+        conf = max(0.0, min(1.0, float(entry.get("confidence", 0.85))))
+        results.append(
+            ExtractedItem(
+                category=cat,  # type: ignore[arg-type]
+                content=content,
+                confidence=conf,
+                owner_actor=str(entry.get("owner_actor", "") or ""),
+                target_person=str(entry.get("target_person", "") or ""),
+                due_date=str(entry.get("due_date", "") or ""),
+            )
+        )
     return results
 
 
 def _build_prompt(text: str, person_name: str) -> str:
     return (
-        f"You are extracting structured memories about {person_name} from the following text.\n"
+        f"You are extracting atomic, structured memories about {person_name} from the following text.\n"
         "Rules:\n"
-        "1. ONLY extract facts, discussions, decisions, and commitments explicitly stated in the text.\n"
-        "2. NEVER invent, infer, or fabricate missing details.\n"
-        "3. Return ONLY a JSON array of objects with keys: "
-        '"category" (one of: "fact", "discussion", "decision", "commitment"), '
-        '"content" (concise statement), "confidence" (0.0 to 1.0).\n\n'
+        "1. ONLY extract facts, skills, preferences, discussions, decisions, commitments, and follow-ups explicitly stated in the text.\n"
+        "2. Split dense lines (e.g. name, location, email, phone) into separate atomic items.\n"
+        "3. Skip meaningless section headings.\n"
+        "4. NEVER invent missing facts, commitments, or deadlines.\n"
+        "5. Return ONLY a JSON array of objects with keys: "
+        '"category" (one of: "personal_fact", "professional_info", "skill", "preference", "discussion", "decision", "commitment", "followup"), '
+        '"content" (concise atomic statement), "confidence" (0.0 to 1.0), "due_date" (optional explicit deadline or "").\n\n'
         f"Text:\n{text}"
     )
 

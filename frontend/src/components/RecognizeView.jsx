@@ -3,6 +3,8 @@ import { api } from '../api/client';
 import { FigmaIcon } from './FigmaIcon';
 import WebcamCapture from './WebcamCapture';
 
+const FLASHCARD_DURATION_MS = 10000;
+
 function getInitials(name = '') {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '??';
@@ -131,18 +133,35 @@ function MemoryCard({ person, contextData, similarity, loading, expanded, setExp
 
 function TranscriptPanel({ verifiedPerson, onNavigateReview, onSavedSource }) {
   const [active, setActive] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [entries, setEntries] = useState([]);
+  const [draftTranscript, setDraftTranscript] = useState('');
   const [manualNote, setManualNote] = useState('');
   const [speechSupported, setSpeechSupported] = useState(true);
+  const [micError, setMicError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [savedSummary, setSavedSummary] = useState(null);
+
   const recognitionRef = useRef(null);
   const startTimeRef = useRef(null);
+  const sessionMetaRef = useRef(null);
+  const lastSegmentRef = useRef('');
+  const savedSessionIdsRef = useRef(new Set());
 
   useEffect(() => {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) setSpeechSupported(false);
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -156,15 +175,55 @@ function TranscriptPanel({ verifiedPerson, onNavigateReview, onSavedSource }) {
     return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
   };
 
-  const startSession = () => {
+  const appendUniqueSegment = (text) => {
+    const cleaned = text.trim();
+    if (!cleaned) return;
+    if (cleaned.toLowerCase() === lastSegmentRef.current.toLowerCase()) return;
+    lastSegmentRef.current = cleaned;
+    setEntries((prev) => [
+      ...prev,
+      {
+        time: formatOffset(Date.now() - (startTimeRef.current || Date.now())),
+        text: cleaned,
+      },
+    ]);
+  };
+
+  const startSession = async () => {
     setSavedSummary(null);
+    setSaveError('');
+    setMicError('');
+    setReviewing(false);
+    setDraftTranscript('');
     setEntries([]);
+    lastSegmentRef.current = '';
     setElapsed(0);
+
+    const nowIso = new Date().toISOString();
+    const sid = `ses_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    sessionMetaRef.current = {
+      session_id: sid,
+      started_at: nowIso,
+      ended_at: null,
+      provider_info: 'browser-speech-api',
+    };
     startTimeRef.current = Date.now();
+
+    // Request microphone permission explicitly; immediately release stream so raw audio is never stored
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioStream.getTracks().forEach((t) => t.stop());
+      } catch {
+        setMicError('Microphone permission denied. You can still type transcript notes manually.');
+        sessionMetaRef.current.provider_info = 'manual-text';
+      }
+    }
+
     setActive(true);
 
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRec) {
+    if (SpeechRec && sessionMetaRef.current.provider_info === 'browser-speech-api') {
       try {
         const rec = new SpeechRec();
         rec.continuous = true;
@@ -173,31 +232,27 @@ function TranscriptPanel({ verifiedPerson, onNavigateReview, onSavedSource }) {
         rec.onresult = (event) => {
           for (let i = event.resultIndex; i < event.results.length; i += 1) {
             if (event.results[i].isFinal) {
-              const text = event.results[i][0].transcript.trim();
-              if (text) {
-                setEntries((prev) => [
-                  ...prev,
-                  {
-                    time: formatOffset(Date.now() - (startTimeRef.current || Date.now())),
-                    text,
-                  },
-                ]);
-              }
+              appendUniqueSegment(event.results[i][0].transcript);
             }
           }
         };
-        rec.onerror = () => {
-          // Keep session active so manual note capture still works
+        rec.onerror = (event) => {
+          if (event?.error === 'not-allowed') {
+            setMicError('Microphone permission denied. Use manual note input below.');
+          }
         };
         rec.start();
         recognitionRef.current = rec;
       } catch {
         setSpeechSupported(false);
+        sessionMetaRef.current.provider_info = 'manual-text';
       }
+    } else if (!SpeechRec) {
+      sessionMetaRef.current.provider_info = 'manual-text';
     }
   };
 
-  const stopSession = async () => {
+  const stopSession = () => {
     setActive(false);
     if (recognitionRef.current) {
       try {
@@ -208,45 +263,60 @@ function TranscriptPanel({ verifiedPerson, onNavigateReview, onSavedSource }) {
       recognitionRef.current = null;
     }
 
-    const combinedLines = [...entries.map((e) => e.text)];
-    if (manualNote.trim()) combinedLines.push(manualNote.trim());
-    const fullText = combinedLines.join('\n').trim();
+    if (sessionMetaRef.current) {
+      sessionMetaRef.current.ended_at = new Date().toISOString();
+    }
 
-    if (fullText && verifiedPerson) {
-      setSaving(true);
-      try {
-        const today = new Date().toISOString().slice(0, 10);
-        const res = await api.ingestSource({
-          person_id: verifiedPerson.id,
-          title: `Live session · ${today}`,
-          source_type: 'transcript',
-          interaction_date: today,
-          raw_content: fullText,
-          auto_extract: true,
-        });
-        setManualNote('');
-        setSavedSummary({
-          count: res.extracted_memories.length,
-          personName: verifiedPerson.full_name,
-        });
-        if (onSavedSource) await onSavedSource();
-      } catch {
-        // keep entries visible so user doesn't lose text
-      } finally {
-        setSaving(false);
-      }
+    const lines = entries.map((e) => e.text);
+    if (manualNote.trim()) {
+      lines.push(manualNote.trim());
+      setManualNote('');
+    }
+    const combined = lines.join('\n').trim();
+    setDraftTranscript(combined);
+    setReviewing(true);
+  };
+
+  const handleSaveSession = async () => {
+    const meta = sessionMetaRef.current;
+    if (!meta || !verifiedPerson || !draftTranscript.trim()) return;
+    if (savedSessionIdsRef.current.has(meta.session_id)) return;
+
+    setSaving(true);
+    setSaveError('');
+    try {
+      const originalText = entries.map((e) => e.text).join('\n').trim() || draftTranscript.trim();
+      const res = await api.saveSession({
+        session_id: meta.session_id,
+        person_id: verifiedPerson.id,
+        session_type: 'speech_transcription',
+        started_at: meta.started_at,
+        ended_at: meta.ended_at || new Date().toISOString(),
+        provider_info: meta.provider_info,
+        original_transcript: originalText,
+        final_transcript: draftTranscript.trim(),
+        auto_extract: true,
+      });
+      savedSessionIdsRef.current.add(meta.session_id);
+      setReviewing(false);
+      setDraftTranscript('');
+      setEntries([]);
+      setSavedSummary({
+        count: res.extracted_memories.length,
+        personName: verifiedPerson.full_name,
+        sessionId: res.session.id,
+      });
+      if (onSavedSource) await onSavedSource();
+    } catch (err) {
+      setSaveError(err.message || 'Failed to save session transcript.');
+    } finally {
+      setSaving(false);
     }
   };
 
   const addNoteEntry = () => {
     if (!manualNote.trim()) return;
-    setEntries((prev) => [
-      ...prev,
-      {
-        time: formatOffset(Date.now() - (startTimeRef.current || Date.now())),
-        text: manualNote.trim(),
-      },
-    ]);
+    appendUniqueSegment(manualNote);
     setManualNote('');
   };
 
@@ -269,10 +339,12 @@ function TranscriptPanel({ verifiedPerson, onNavigateReview, onSavedSource }) {
           <FigmaIcon name="mic" size={16} />
         </span>
         <div>
-          <strong>{active ? 'Session active' : 'Microphone off'}</strong>
+          <strong>{active ? 'Recording session' : reviewing ? 'Review transcript' : 'Microphone off'}</strong>
           <small>
             {active
-              ? `${duration} · ${speechSupported ? 'Listening via Web Speech API' : 'Text note mode'}`
+              ? `${duration} · ${speechSupported ? 'Browser speech API' : 'Manual text mode'}`
+              : reviewing
+              ? 'Edit before saving to SQLite'
               : 'Starts only with your permission'}
           </small>
         </div>
@@ -286,7 +358,11 @@ function TranscriptPanel({ verifiedPerson, onNavigateReview, onSavedSource }) {
         )}
       </div>
 
-      {!active && entries.length === 0 && !savedSummary ? (
+      {micError && (
+        <p style={{ color: '#f4bd77', fontSize: '10px', margin: '0 0 8px' }}>{micError}</p>
+      )}
+
+      {!active && !reviewing && entries.length === 0 && !savedSummary ? (
         <div className="transcript-empty">
           <div className="line-art">
             <span />
@@ -295,14 +371,69 @@ function TranscriptPanel({ verifiedPerson, onNavigateReview, onSavedSource }) {
           </div>
           <h3>Capture only what matters.</h3>
           <p>
-            Start an explicit session to transcribe speech or capture notes for the verified
-            person, then review extracted memories before saving.
+            Start an explicit session to transcribe speech or capture notes, then review and edit
+            before saving.
           </p>
+        </div>
+      ) : reviewing ? (
+        <div className="transcript-list" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div className="transcript-date">
+            Review &amp; edit before saving <span>{sessionMetaRef.current?.session_id}</span>
+          </div>
+          <textarea
+            rows={7}
+            value={draftTranscript}
+            onChange={(e) => setDraftTranscript(e.target.value)}
+            placeholder="No speech captured. Type transcript notes here before saving..."
+            style={{
+              width: '100%',
+              flex: 1,
+              background: 'rgba(255,255,255,.04)',
+              border: '1px solid var(--line)',
+              borderRadius: '6px',
+              padding: '10px',
+              fontSize: '11px',
+              color: 'white',
+              lineHeight: 1.6,
+            }}
+          />
+          {!verifiedPerson && (
+            <p style={{ color: '#f4bd77', fontSize: '10px', margin: 0 }}>
+              Verify or select a person in Manual Fallback before saving this transcript.
+            </p>
+          )}
+          {saveError && (
+            <p style={{ color: '#ff7d88', fontSize: '10px', margin: 0 }}>{saveError}</p>
+          )}
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              className="primary-button"
+              style={{ flex: 1 }}
+              disabled={saving || !verifiedPerson || !draftTranscript.trim()}
+              onClick={handleSaveSession}
+            >
+              <FigmaIcon name="check" size={14} />
+              {saving ? 'Saving...' : 'Save & extract'}
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={saving}
+              onClick={() => {
+                setReviewing(false);
+                setDraftTranscript('');
+                setEntries([]);
+              }}
+            >
+              Discard
+            </button>
+          </div>
         </div>
       ) : (
         <div className="transcript-list">
           <div className="transcript-date">
-            Today <span>{active ? 'Live' : 'Captured'}</span>
+            Today <span>{active ? 'Live' : 'Saved'}</span>
           </div>
           {entries.map((entry, i) => (
             <div className="transcript-entry highlight" key={i}>
@@ -352,9 +483,10 @@ function TranscriptPanel({ verifiedPerson, onNavigateReview, onSavedSource }) {
                 <FigmaIcon name="memory" size={15} />
               </span>
               <div>
-                <small>Extracted for review</small>
+                <small>Session saved ({savedSummary.sessionId})</small>
                 <p>
-                  Saved {savedSummary.count} candidate memory item(s) for {savedSummary.personName}.
+                  Persisted transcript and extracted {savedSummary.count} pending memory item(s) for{' '}
+                  {savedSummary.personName}.
                 </p>
                 <button type="button" onClick={onNavigateReview}>
                   Review in Memories <FigmaIcon name="arrow" size={13} />
@@ -365,17 +497,22 @@ function TranscriptPanel({ verifiedPerson, onNavigateReview, onSavedSource }) {
         </div>
       )}
 
-      <button
-        type="button"
-        disabled={saving}
-        className={`session-button ${active ? 'stop' : ''}`}
-        onClick={active ? stopSession : startSession}
-      >
-        <FigmaIcon name={active ? 'stop' : 'mic'} size={15} />
-        {saving ? 'Saving session...' : active ? 'Stop session' : 'Start session'}
-      </button>
+      {!reviewing && (
+        <button
+          type="button"
+          disabled={saving}
+          className={`session-button ${active ? 'stop' : ''}`}
+          onClick={active ? stopSession : startSession}
+        >
+          <FigmaIcon name={active ? 'stop' : 'mic'} size={15} />
+          {active ? 'Stop session' : 'Start session'}
+        </button>
+      )}
       <p className="privacy-caption">
-        <FigmaIcon name="shield" size={13} /> Audio is processed only during an active session.
+        <FigmaIcon name="shield" size={13} />
+        {speechSupported
+          ? 'Browser speech API may use an external speech service. Raw audio is never stored.'
+          : 'Manual text mode. Raw audio is never stored.'}
       </p>
     </aside>
   );
@@ -384,8 +521,8 @@ function TranscriptPanel({ verifiedPerson, onNavigateReview, onSavedSource }) {
 export default function RecognizeView({ persons, onNavigateReview, onSavedSource }) {
   const [cameraState, setCameraState] = useState('inactive');
   const [statusDetail, setStatusDetail] = useState('');
-  const [bbox, setBbox] = useState(null);
   const [verifiedPerson, setVerifiedPerson] = useState(null);
+  const [flashcardVisible, setFlashcardVisible] = useState(false);
   const [similarity, setSimilarity] = useState(null);
   const [contextData, setContextData] = useState(null);
   const [loadingContext, setLoadingContext] = useState(false);
@@ -394,62 +531,99 @@ export default function RecognizeView({ persons, onNavigateReview, onSavedSource
   const [clock, setClock] = useState(() => new Date().toTimeString().slice(0, 8));
 
   const consecutiveMatchRef = useRef({ personId: null, count: 0 });
-  const activePersonIdRef = useRef(null);
+  const missedPollsRef = useRef(0);
+  const activeEventPersonIdRef = useRef(null);
+  const flashcardTimerRef = useRef(null);
   const manualSelectRef = useRef(null);
 
   useEffect(() => {
     const id = window.setInterval(() => {
       setClock(new Date().toTimeString().slice(0, 8));
     }, 1000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      if (flashcardTimerRef.current) {
+        window.clearTimeout(flashcardTimerRef.current);
+      }
+    };
   }, []);
 
-  const fetchAndSetContext = useCallback(async (personId) => {
-    setLoadingContext(true);
-    try {
-      const ctx = await api.retrieveContext(personId);
-      setContextData(ctx);
-    } catch (err) {
-      setCameraState('error');
-      setStatusDetail(err.message || 'Failed to retrieve context.');
-    } finally {
-      setLoadingContext(false);
+  const clearFlashcardTimer = useCallback(() => {
+    if (flashcardTimerRef.current) {
+      window.clearTimeout(flashcardTimerRef.current);
+      flashcardTimerRef.current = null;
     }
   }, []);
 
-  const clearVerifiedContext = useCallback(() => {
+  const triggerFlashcardForEvent = useCallback(
+    async (person, matchSimilarity) => {
+      const pid = person.id;
+      // Only trigger once per continuous detection event
+      if (activeEventPersonIdRef.current === pid) {
+        return;
+      }
+
+      activeEventPersonIdRef.current = pid;
+      setVerifiedPerson(person);
+      setSimilarity(matchSimilarity);
+      setExpanded(false);
+      setFlashcardVisible(true);
+
+      clearFlashcardTimer();
+      flashcardTimerRef.current = window.setTimeout(() => {
+        setFlashcardVisible(false);
+        flashcardTimerRef.current = null;
+      }, FLASHCARD_DURATION_MS);
+
+      setLoadingContext(true);
+      try {
+        const ctx = await api.retrieveContext(pid);
+        setContextData(ctx);
+      } catch (err) {
+        setStatusDetail(err.message || 'Failed to retrieve context.');
+      } finally {
+        setLoadingContext(false);
+      }
+    },
+    [clearFlashcardTimer]
+  );
+
+  const resetDetectionEvent = useCallback(() => {
     consecutiveMatchRef.current = { personId: null, count: 0 };
-    activePersonIdRef.current = null;
+    missedPollsRef.current = 0;
+    activeEventPersonIdRef.current = null;
+    clearFlashcardTimer();
+    setFlashcardVisible(false);
     setVerifiedPerson(null);
     setSimilarity(null);
     setContextData(null);
-  }, []);
+  }, [clearFlashcardTimer]);
 
   const handleCameraStateChange = useCallback(
     (active, errorType) => {
-      setBbox(null);
       if (active) {
         setManualPersonId('');
-        clearVerifiedContext();
+        resetDetectionEvent();
         setCameraState('detecting');
         setStatusDetail('Looking for an enrolled face');
       } else {
-        clearVerifiedContext();
+        resetDetectionEvent();
         setCameraState(errorType || 'inactive');
         setStatusDetail('');
       }
     },
-    [clearVerifiedContext]
+    [resetDetectionEvent]
   );
 
   const handleAutoFrame = useCallback(
     async (blob) => {
       try {
         const res = await api.recognizeFace(blob);
-        setBbox(res.bbox || null);
 
         if (res.matched && res.person) {
+          missedPollsRef.current = 0;
           const pid = res.person.id;
+
           if (consecutiveMatchRef.current.personId === pid) {
             consecutiveMatchRef.current.count += 1;
           } else {
@@ -464,17 +638,20 @@ export default function RecognizeView({ persons, onNavigateReview, onSavedSource
 
           setCameraState('verified');
           setStatusDetail(`Matched · ${res.person.full_name}`);
-          setVerifiedPerson(res.person);
-          setSimilarity(res.similarity ?? null);
-
-          if (activePersonIdRef.current !== pid) {
-            activePersonIdRef.current = pid;
-            await fetchAndSetContext(pid);
-          }
+          await triggerFlashcardForEvent(res.person, res.similarity ?? null);
           return;
         }
 
-        clearVerifiedContext();
+        // Debounce temporary recognition failures / frame flickering before ending an active event
+        consecutiveMatchRef.current = { personId: null, count: 0 };
+        if (activeEventPersonIdRef.current !== null) {
+          missedPollsRef.current += 1;
+          if (missedPollsRef.current < 2) {
+            return;
+          }
+        }
+
+        resetDetectionEvent();
         if (res.status === 'no_face') {
           setCameraState('detecting');
           setStatusDetail('No face in frame');
@@ -486,61 +663,58 @@ export default function RecognizeView({ persons, onNavigateReview, onSavedSource
           setStatusDetail(res.reason);
         }
       } catch (err) {
-        clearVerifiedContext();
-        setBbox(null);
-        setCameraState('error');
-        setStatusDetail(err.message || 'Network error during recognition');
+        consecutiveMatchRef.current = { personId: null, count: 0 };
+        missedPollsRef.current += 1;
+        if (activeEventPersonIdRef.current === null || missedPollsRef.current >= 2) {
+          resetDetectionEvent();
+          setCameraState('error');
+          setStatusDetail(err.message || 'Network error during recognition');
+        }
       }
     },
-    [clearVerifiedContext, fetchAndSetContext]
+    [resetDetectionEvent, triggerFlashcardForEvent]
   );
 
   const handlePhotoUpload = useCallback(
     async (blob) => {
       setManualPersonId('');
-      setBbox(null);
+      resetDetectionEvent();
       setCameraState('verifying');
       setStatusDetail('Analyzing uploaded photo...');
       try {
         const res = await api.recognizeFace(blob);
         if (res.matched && res.person) {
-          activePersonIdRef.current = res.person.id;
-          setVerifiedPerson(res.person);
-          setSimilarity(res.similarity ?? null);
           setCameraState('verified');
           setStatusDetail(`Matched · ${res.person.full_name}`);
-          await fetchAndSetContext(res.person.id);
+          await triggerFlashcardForEvent(res.person, res.similarity ?? null);
         } else {
-          clearVerifiedContext();
+          resetDetectionEvent();
           setCameraState(res.status === 'ambiguous' ? 'ambiguous' : 'unknown');
           setStatusDetail(res.reason);
         }
       } catch (err) {
-        clearVerifiedContext();
+        resetDetectionEvent();
         setCameraState('error');
         setStatusDetail(err.message || 'Photo analysis failed');
       }
     },
-    [clearVerifiedContext, fetchAndSetContext]
+    [resetDetectionEvent, triggerFlashcardForEvent]
   );
 
   const handleManualSelect = async (e) => {
     const pid = e.target.value;
     setManualPersonId(pid);
+    resetDetectionEvent();
     if (!pid) {
-      clearVerifiedContext();
       setCameraState('inactive');
       setStatusDetail('');
       return;
     }
     const person = persons.find((p) => p.id === pid) || null;
     if (!person) return;
-    activePersonIdRef.current = pid;
-    setVerifiedPerson(person);
-    setSimilarity(null);
     setCameraState('verified');
     setStatusDetail(`Manual · ${person.full_name}`);
-    await fetchAndSetContext(pid);
+    await triggerFlashcardForEvent(person, null);
   };
 
   return (
@@ -579,10 +753,6 @@ export default function RecognizeView({ persons, onNavigateReview, onSavedSource
           onAutoFrame={handleAutoFrame}
           onCapture={handlePhotoUpload}
           onCameraStateChange={handleCameraStateChange}
-          bbox={bbox}
-          markerLabel={
-            verifiedPerson ? verifiedPerson.full_name : cameraState === 'detecting' ? 'Face detected' : ''
-          }
         >
           {({ cameraActive, cameraError, resolution, startCamera, handleFileUpload }) => (
             <>
@@ -627,7 +797,7 @@ export default function RecognizeView({ persons, onNavigateReview, onSavedSource
                 </div>
               )}
 
-              {verifiedPerson && (
+              {flashcardVisible && verifiedPerson && (
                 <MemoryCard
                   person={verifiedPerson}
                   contextData={contextData}
@@ -638,7 +808,7 @@ export default function RecognizeView({ persons, onNavigateReview, onSavedSource
                 />
               )}
 
-              {!cameraActive && !verifiedPerson && (
+              {!cameraActive && !flashcardVisible && (
                 <div className="camera-empty">
                   <span className="empty-icon">
                     <FigmaIcon name={cameraState === 'denied' ? 'shield' : 'camera'} size={23} />

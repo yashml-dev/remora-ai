@@ -142,10 +142,10 @@ export default function IngestView({ persons, onIngested, onOpenReview }) {
           >
             <label className="secondary-button" style={{ cursor: 'pointer' }}>
               <FigmaIcon name="upload" size={14} />
-              {file ? file.name : 'Upload .txt / .md'}
+              {file ? file.name : 'Upload .txt / .md / .pdf'}
               <input
                 type="file"
-                accept=".txt,.md,text/plain,text/markdown"
+                accept=".txt,.md,.pdf,.json,.csv,text/plain,text/markdown,application/pdf,application/json,text/csv"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
                 className="hidden"
               />

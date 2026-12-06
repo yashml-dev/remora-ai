@@ -1,10 +1,11 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.database import get_db
 from app.models.schemas import PersonCreate, PersonOut, PersonUpdate
 from app.services import person_service
+from app.services.auth_service import require_owner
 
-router = APIRouter(prefix="/api/persons", tags=["persons"])
+router = APIRouter(prefix="/api/persons", tags=["persons"], dependencies=[Depends(require_owner)])
 
 
 @router.get("", response_model=list[PersonOut])

@@ -1,10 +1,11 @@
 from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 
 from app.core.database import get_db
 from app.models.schemas import (
     ContextRetrievalResponse,
+    MemoryCompleteRequest,
     MemoryOut,
     MemoryReviewRequest,
     SourceCreate,
@@ -13,8 +14,9 @@ from app.models.schemas import (
     SourceType,
 )
 from app.services import memory_service
+from app.services.auth_service import require_owner
 
-router = APIRouter(prefix="/api", tags=["memories"])
+router = APIRouter(prefix="/api", tags=["memories"], dependencies=[Depends(require_owner)])
 
 
 @router.get("/sources", response_model=list[SourceOut])
@@ -36,33 +38,29 @@ def ingest_source(payload: SourceCreate) -> SourceIngestResponse:
 async def upload_source_file(
     person_id: str = Form(...),
     title: str = Form(...),
-    source_type: SourceType = Form("transcript"),
+    source_type: SourceType = Form("file_upload"),
     interaction_date: str = Form(...),
     auto_extract: bool = Form(True),
     file: UploadFile = File(...),
 ) -> SourceIngestResponse:
     raw_bytes = await file.read()
     try:
-        text = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise HTTPException(status_code=400, detail="Only UTF-8 text or markdown transcripts are supported.") from exc
-
-    if not text.strip():
-        raise HTTPException(status_code=400, detail="Uploaded transcript file is empty.")
-
-    payload = SourceCreate(
-        person_id=person_id,
-        title=title,
-        source_type=source_type,
-        interaction_date=interaction_date,
-        raw_content=text,
-        auto_extract=auto_extract,
-    )
-    try:
         with get_db() as conn:
-            return memory_service.ingest_source(conn, payload, filename=file.filename)
+            return memory_service.ingest_uploaded_document(
+                conn,
+                person_id=person_id,
+                title=title,
+                source_type=source_type,
+                interaction_date=interaction_date,
+                auto_extract=auto_extract,
+                raw_bytes=raw_bytes,
+                original_filename=file.filename,
+                content_type=file.content_type,
+            )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/memories", response_model=list[MemoryOut])
@@ -93,3 +91,31 @@ def retrieve_context(
     if not result:
         raise HTTPException(status_code=404, detail="Person not found.")
     return result
+
+
+@router.patch("/memories/{memory_id}/complete", response_model=MemoryOut)
+def complete_memory(memory_id: str, payload: MemoryCompleteRequest) -> MemoryOut:
+    with get_db() as conn:
+        updated = memory_service.set_memory_completed(conn, memory_id, payload)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Memory not found.")
+    return updated
+
+
+@router.get("/persons/{person_id}/timeline")
+def person_timeline(person_id: str) -> dict[str, object]:
+    with get_db() as conn:
+        timeline = memory_service.get_person_timeline(conn, person_id)
+    if not timeline:
+        raise HTTPException(status_code=404, detail="Person not found.")
+    return timeline
+
+
+@router.get("/search")
+def search_workspace(
+    q: str = Query(..., min_length=1),
+    person_id: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+) -> dict[str, object]:
+    with get_db() as conn:
+        return memory_service.search_workspace(conn, q, person_id=person_id, category=category)

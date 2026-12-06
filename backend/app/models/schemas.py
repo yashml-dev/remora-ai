@@ -2,9 +2,20 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 
-MemoryCategory = Literal["fact", "discussion", "decision", "commitment"]
+MemoryCategory = Literal[
+    "fact",
+    "personal_fact",
+    "professional_info",
+    "skill",
+    "preference",
+    "discussion",
+    "decision",
+    "commitment",
+    "followup",
+]
 MemoryStatus = Literal["pending", "approved", "rejected"]
 SourceType = Literal["meeting_notes", "transcript", "introduction", "file_upload"]
+ArtifactCategory = Literal["document", "transcript", "attachment", "export", "other"]
 
 
 class PersonCreate(BaseModel):
@@ -47,12 +58,6 @@ class FaceEnrollResponse(BaseModel):
     message: str
 
 
-class IdentityMatchCandidate(BaseModel):
-    person_id: str
-    full_name: str
-    similarity: float
-
-
 class IdentityRecognizeResponse(BaseModel):
     status: Literal["matched", "ambiguous", "unknown", "no_face", "no_enrolled_faces"]
     matched: bool
@@ -80,6 +85,8 @@ class SourceOut(BaseModel):
     interaction_date: str
     raw_content: str
     filename: Optional[str] = None
+    artifact_id: Optional[str] = None
+    processing_status: str = "completed"
     created_at: str
 
 
@@ -87,6 +94,7 @@ class MemoryOut(BaseModel):
     id: str
     person_id: str
     source_id: str
+    session_id: Optional[str] = None
     source_title: Optional[str] = None
     source_type: Optional[str] = None
     category: MemoryCategory
@@ -94,6 +102,10 @@ class MemoryOut(BaseModel):
     memory_date: str
     confidence: float
     status: MemoryStatus
+    owner_actor: str = ""
+    target_person: str = ""
+    due_date: str = ""
+    completed: bool = False
     created_at: str
     reviewed_at: Optional[str] = None
 
@@ -104,10 +116,15 @@ class MemoryReviewRequest(BaseModel):
     category: Optional[MemoryCategory] = None
 
 
+class MemoryCompleteRequest(BaseModel):
+    completed: bool
+
+
 class SourceIngestResponse(BaseModel):
     source: SourceOut
     extracted_memories: list[MemoryOut]
     extractor_provider: str
+    artifact_id: Optional[str] = None
 
 
 class ContextRetrievalResponse(BaseModel):
@@ -116,3 +133,65 @@ class ContextRetrievalResponse(BaseModel):
     memories: list[MemoryOut]
     sources: list[SourceOut]
     summary: str
+
+
+class ArtifactOut(BaseModel):
+    id: str
+    person_id: Optional[str] = None
+    source_id: Optional[str] = None
+    session_id: Optional[str] = None
+    category: ArtifactCategory
+    original_filename: str
+    extension: str
+    mime_type: str
+    file_size: int
+    checksum_sha256: str
+    processing_status: str
+    created_at: str
+
+
+class SessionCreate(BaseModel):
+    session_id: Optional[str] = None
+    person_id: str
+    title: Optional[str] = None
+    session_type: str = "speech_transcription"
+    started_at: str
+    ended_at: Optional[str] = None
+    provider_info: str = "browser-speech-api"
+    original_transcript: str = ""
+    final_transcript: str = Field(..., min_length=1)
+    auto_extract: bool = True
+
+
+class SessionOut(BaseModel):
+    id: str
+    person_id: str
+    source_id: Optional[str] = None
+    session_type: str
+    started_at: str
+    ended_at: Optional[str] = None
+    status: str
+    provider_info: str
+    original_transcript: str
+    final_transcript: str
+    processing_status: str
+    created_at: str
+
+
+class SessionIngestResponse(BaseModel):
+    session: SessionOut
+    source: SourceOut
+    artifact: ArtifactOut
+    extracted_memories: list[MemoryOut]
+    extractor_provider: str
+
+
+class BackupOut(BaseModel):
+    filename: str
+    size_bytes: int
+    created_at: str
+
+
+class RestoreResponse(BaseModel):
+    restored_from: str
+    message: str

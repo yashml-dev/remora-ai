@@ -1,8 +1,20 @@
 const API_BASE = '/api';
 
+let unauthorizedHandler = null;
+
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = fn;
+}
+
 async function request(path, options = {}) {
-  const res = await fetch(`${API_BASE}${path}`, options);
+  const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'include',
+    ...options,
+  });
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/auth/') && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
     let detail = `Request failed (${res.status})`;
     try {
       const data = await res.json();
@@ -10,7 +22,9 @@ async function request(path, options = {}) {
     } catch {
       // ignore non-JSON error
     }
-    throw new Error(detail);
+    const err = new Error(detail);
+    err.status = res.status;
+    throw err;
   }
   if (res.status === 204) return null;
   return res.json();
@@ -18,6 +32,15 @@ async function request(path, options = {}) {
 
 export const api = {
   health: () => request('/health'),
+
+  authStatus: () => request('/auth/status'),
+  login: (passcode) =>
+    request('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode }),
+    }),
+  logout: () => request('/auth/logout', { method: 'POST' }),
 
   listPersons: () => request('/persons'),
   createPerson: (payload) =>
@@ -88,5 +111,45 @@ export const api = {
   retrieveContext: (personId, query = '') => {
     const qs = query.trim() ? `?query=${encodeURIComponent(query.trim())}` : '';
     return request(`/context/${personId}${qs}`);
+  },
+
+  saveSession: (payload) =>
+    request('/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  listSessions: (personId) =>
+    request(`/sessions${personId ? `?person_id=${encodeURIComponent(personId)}` : ''}`),
+  getSession: (sessionId) => request(`/sessions/${sessionId}`),
+
+  listArtifacts: (personId, category) => {
+    const params = new URLSearchParams();
+    if (personId) params.set('person_id', personId);
+    if (category) params.set('category', category);
+    const qs = params.toString();
+    return request(`/artifacts${qs ? `?${qs}` : ''}`);
+  },
+  artifactContentUrl: (artifactId) => `${API_BASE}/artifacts/${artifactId}/content`,
+
+  createBackup: () => request('/storage/backup', { method: 'POST' }),
+  listBackups: () => request('/storage/backups'),
+  restoreBackup: (backupName) =>
+    request(`/storage/restore/${encodeURIComponent(backupName)}`, { method: 'POST' }),
+
+  completeMemory: (memoryId, completed) =>
+    request(`/memories/${memoryId}/complete`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ completed }),
+    }),
+
+  personTimeline: (personId) => request(`/persons/${personId}/timeline`),
+
+  searchWorkspace: (q, personId, category) => {
+    const params = new URLSearchParams({ q });
+    if (personId) params.set('person_id', personId);
+    if (category) params.set('category', category);
+    return request(`/search?${params.toString()}`);
   },
 };

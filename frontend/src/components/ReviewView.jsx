@@ -4,10 +4,15 @@ import { FigmaIcon } from './FigmaIcon';
 
 const CATEGORIES = [
   { key: 'all', label: 'All memories' },
-  { key: 'fact', label: 'Facts' },
+  { key: 'personal_fact', label: 'Personal facts' },
+  { key: 'professional_info', label: 'Professional' },
+  { key: 'skill', label: 'Skills & expertise' },
+  { key: 'preference', label: 'Preferences' },
+  { key: 'fact', label: 'General facts' },
   { key: 'discussion', label: 'Discussions' },
   { key: 'decision', label: 'Decisions' },
   { key: 'commitment', label: 'Commitments' },
+  { key: 'followup', label: 'Follow-up actions' },
 ];
 
 export default function ReviewView({ persons, onReviewed }) {

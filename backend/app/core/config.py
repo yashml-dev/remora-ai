@@ -1,4 +1,5 @@
 from pathlib import Path
+import secrets
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,8 +14,14 @@ class Settings(BaseSettings):
     )
 
     app_env: str = "development"
-    database_path: str = str(ROOT_DIR / "data" / "remora.db")
+    remora_data_dir: str = str(ROOT_DIR / "data")
+    database_path: str = ""
     models_dir: str = str(ROOT_DIR / "backend" / "models")
+
+    # Single-owner authentication
+    remora_owner_passcode: str = "remora-local"
+    remora_session_secret: str = secrets.token_hex(32)
+    session_ttl_seconds: int = 86400 * 7
 
     # Face recognition thresholds (SFace cosine similarity)
     face_match_threshold: float = 0.45
@@ -30,6 +37,32 @@ class Settings(BaseSettings):
     llm_model: str = "llama3.2"
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @property
+    def data_root(self) -> Path:
+        p = Path(self.remora_data_dir)
+        if not p.is_absolute():
+            p = (ROOT_DIR / p).resolve()
+        return p
+
+    @property
+    def db_file(self) -> Path:
+        if self.database_path:
+            p = Path(self.database_path)
+            return p if p.is_absolute() else (ROOT_DIR / p).resolve()
+        return self.data_root / "remora.db"
+
+    @property
+    def storage_dir(self) -> Path:
+        return self.data_root / "storage"
+
+    @property
+    def temp_dir(self) -> Path:
+        return self.data_root / "temp"
+
+    @property
+    def backups_dir(self) -> Path:
+        return self.data_root / "backups"
 
     @property
     def cors_origin_list(self) -> list[str]:

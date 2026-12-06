@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import identity, memories, persons
+from app.api import auth, identity, memories, persons, storage
 from app.core.config import settings
 from app.core.database import get_db, init_db
 from app.services.person_service import ensure_demo_profile
@@ -32,9 +32,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
 app.include_router(persons.router)
 app.include_router(identity.router)
 app.include_router(memories.router)
+app.include_router(storage.router)
 
 
 @app.get("/api/health")
@@ -43,6 +45,7 @@ def health_check() -> dict[str, object]:
         "status": "ok",
         "app": "Remora AI",
         "ai_provider": settings.ai_provider,
+        "auth_required": True,
         "face_models_ready": (
             settings.yunet_model_path.exists() and settings.sface_model_path.exists()
         ),

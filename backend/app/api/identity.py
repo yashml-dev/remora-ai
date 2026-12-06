@@ -1,10 +1,11 @@
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from app.core.database import get_db
 from app.models.schemas import FaceEnrollResponse, IdentityRecognizeResponse
 from app.services import identity_service
+from app.services.auth_service import require_owner
 
-router = APIRouter(prefix="/api/identity", tags=["identity"])
+router = APIRouter(prefix="/api/identity", tags=["identity"], dependencies=[Depends(require_owner)])
 
 
 @router.post("/enroll/{person_id}", response_model=FaceEnrollResponse)

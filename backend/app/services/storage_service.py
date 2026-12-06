@@ -14,7 +14,7 @@ from typing import Optional
 from pypdf import PdfReader
 
 from app.core.config import settings
-from app.core.database import ensure_storage_dirs, init_db
+from app.core.database import DEFAULT_OWNER_ACCOUNT_ID, ensure_storage_dirs, init_db
 from app.models.schemas import ArtifactCategory, ArtifactOut, BackupOut
 
 
@@ -84,6 +84,7 @@ def persist_person_artifact(
     source_id: Optional[str] = None,
     session_id: Optional[str] = None,
     processing_status: str = "stored",
+    owner_account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
 ) -> ArtifactOut:
     ensure_storage_dirs()
     if len(raw_bytes) == 0:
@@ -122,14 +123,15 @@ def persist_person_artifact(
     conn.execute(
         """
         INSERT INTO artifacts (
-            id, person_id, source_id, session_id, category,
+            id, owner_account_id, person_id, source_id, session_id, category,
             original_filename, stored_filename, relative_path,
             extension, mime_type, file_size, checksum_sha256, processing_status, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             art_id,
+            owner_account_id,
             person_id,
             source_id,
             session_id,
@@ -157,6 +159,7 @@ def persist_session_files(
     source_id: str,
     transcript_text: str,
     metadata: dict[str, object],
+    owner_account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
 ) -> ArtifactOut:
     ensure_storage_dirs()
     safe_sid = _safe_id(session_id)
@@ -186,13 +189,13 @@ def persist_session_files(
     conn.execute(
         """
         INSERT INTO artifacts (
-            id, person_id, source_id, session_id, category,
+            id, owner_account_id, person_id, source_id, session_id, category,
             original_filename, stored_filename, relative_path,
             extension, mime_type, file_size, checksum_sha256, processing_status, created_at
         )
-        VALUES (?, ?, ?, ?, 'transcript', 'transcript.txt', 'transcript.txt', ?, '.txt', 'text/plain', ?, ?, 'stored', ?)
+        VALUES (?, ?, ?, ?, ?, 'transcript', 'transcript.txt', 'transcript.txt', ?, '.txt', 'text/plain', ?, ?, 'stored', ?)
         """,
-        (art_id, person_id, source_id, session_id, rel_path, len(transcript_bytes), checksum, now),
+        (art_id, owner_account_id, person_id, source_id, session_id, rel_path, len(transcript_bytes), checksum, now),
     )
     row = conn.execute("SELECT * FROM artifacts WHERE id = ?", (art_id,)).fetchone()
     return _row_to_artifact(row)
@@ -200,18 +203,19 @@ def persist_session_files(
 
 def list_artifacts(
     conn: sqlite3.Connection,
+    owner_account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
     person_id: Optional[str] = None,
     category: Optional[str] = None,
 ) -> list[ArtifactOut]:
-    clauses: list[str] = []
-    params: list[str] = []
+    clauses: list[str] = ["owner_account_id = ?"]
+    params: list[str] = [owner_account_id]
     if person_id:
         clauses.append("person_id = ?")
         params.append(person_id)
     if category:
         clauses.append("category = ?")
         params.append(category)
-    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    where_sql = f"WHERE {' AND '.join(clauses)}"
     rows = conn.execute(
         f"SELECT * FROM artifacts {where_sql} ORDER BY created_at DESC",
         params,
@@ -219,8 +223,15 @@ def list_artifacts(
     return [_row_to_artifact(r) for r in rows]
 
 
-def resolve_artifact_file(conn: sqlite3.Connection, artifact_id: str) -> tuple[ArtifactOut, Path]:
-    row = conn.execute("SELECT * FROM artifacts WHERE id = ?", (artifact_id,)).fetchone()
+def resolve_artifact_file(
+    conn: sqlite3.Connection,
+    artifact_id: str,
+    owner_account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
+) -> tuple[ArtifactOut, Path]:
+    row = conn.execute(
+        "SELECT * FROM artifacts WHERE id = ? AND owner_account_id = ?",
+        (artifact_id, owner_account_id),
+    ).fetchone()
     if not row:
         raise LookupError("Artifact not found.")
     file_path = (settings.storage_dir / row["relative_path"]).resolve()

@@ -1,16 +1,42 @@
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Generator
 
+from argon2 import PasswordHasher
+
 from app.core.config import settings
+
+DEFAULT_OWNER_ACCOUNT_ID = "acc_default_owner"
+DEFAULT_OWNER_EMAIL = "owner@remora.local"
+_ph = PasswordHasher()
 
 
 TABLES_SQL = """
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS accounts (
+    id TEXT PRIMARY KEY,
+    full_name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    security_code_hash TEXT NOT NULL,
+    recovery_code_hash TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS persons (
     id TEXT PRIMARY KEY,
+    owner_account_id TEXT NOT NULL DEFAULT 'acc_default_owner',
     full_name TEXT NOT NULL,
     role TEXT DEFAULT '',
     organization TEXT DEFAULT '',
@@ -33,6 +59,7 @@ CREATE TABLE IF NOT EXISTS face_embeddings (
 
 CREATE TABLE IF NOT EXISTS sources (
     id TEXT PRIMARY KEY,
+    owner_account_id TEXT NOT NULL DEFAULT 'acc_default_owner',
     person_id TEXT NOT NULL,
     title TEXT NOT NULL,
     source_type TEXT NOT NULL,
@@ -47,6 +74,7 @@ CREATE TABLE IF NOT EXISTS sources (
 
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
+    owner_account_id TEXT NOT NULL DEFAULT 'acc_default_owner',
     person_id TEXT NOT NULL,
     source_id TEXT,
     session_type TEXT NOT NULL DEFAULT 'speech_transcription',
@@ -64,6 +92,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE TABLE IF NOT EXISTS artifacts (
     id TEXT PRIMARY KEY,
+    owner_account_id TEXT NOT NULL DEFAULT 'acc_default_owner',
     person_id TEXT,
     source_id TEXT,
     session_id TEXT,
@@ -84,6 +113,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
 
 CREATE TABLE IF NOT EXISTS memories (
     id TEXT PRIMARY KEY,
+    owner_account_id TEXT NOT NULL DEFAULT 'acc_default_owner',
     person_id TEXT NOT NULL,
     source_id TEXT NOT NULL,
     session_id TEXT,
@@ -108,11 +138,13 @@ CREATE TABLE IF NOT EXISTS memories (
 """
 
 INDEXES_SQL = """
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_account ON auth_sessions(account_id);
+CREATE INDEX IF NOT EXISTS idx_persons_owner ON persons(owner_account_id);
 CREATE INDEX IF NOT EXISTS idx_embeddings_person ON face_embeddings(person_id);
-CREATE INDEX IF NOT EXISTS idx_sources_person ON sources(person_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_person ON sessions(person_id);
-CREATE INDEX IF NOT EXISTS idx_artifacts_person ON artifacts(person_id, category);
-CREATE INDEX IF NOT EXISTS idx_memories_person_status ON memories(person_id, status);
+CREATE INDEX IF NOT EXISTS idx_sources_owner_person ON sources(owner_account_id, person_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_owner_person ON sessions(owner_account_id, person_id);
+CREATE INDEX IF NOT EXISTS idx_artifacts_owner_person ON artifacts(owner_account_id, person_id, category);
+CREATE INDEX IF NOT EXISTS idx_memories_owner_person_status ON memories(owner_account_id, person_id, status);
 CREATE INDEX IF NOT EXISTS idx_memories_source ON memories(source_id);
 CREATE INDEX IF NOT EXISTS idx_memories_session ON memories(session_id);
 CREATE INDEX IF NOT EXISTS idx_memories_category ON memories(category);
@@ -121,6 +153,13 @@ CREATE INDEX IF NOT EXISTS idx_memories_category ON memories(category);
 
 def _ensure_migrations(conn: sqlite3.Connection) -> None:
     """Safely migrate existing tables without losing data."""
+    for tbl in ("persons", "sources", "sessions", "artifacts", "memories"):
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+        if "owner_account_id" not in cols:
+            conn.execute(
+                f"ALTER TABLE {tbl} ADD COLUMN owner_account_id TEXT NOT NULL DEFAULT '{DEFAULT_OWNER_ACCOUNT_ID}'"
+            )
+
     src_cols = {r[1] for r in conn.execute("PRAGMA table_info(sources)").fetchall()}
     if "artifact_id" not in src_cols:
         conn.execute("ALTER TABLE sources ADD COLUMN artifact_id TEXT")
@@ -139,53 +178,25 @@ def _ensure_migrations(conn: sqlite3.Connection) -> None:
     if "completed" not in mem_cols:
         conn.execute("ALTER TABLE memories ADD COLUMN completed INTEGER NOT NULL DEFAULT 0")
 
-    # Expand memories.category CHECK constraint safely if needed
-    row = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='memories'"
+    # Seed default owner account so pre-existing records belong to it
+    existing_owner = conn.execute(
+        "SELECT id FROM accounts WHERE id = ?", (DEFAULT_OWNER_ACCOUNT_ID,)
     ).fetchone()
-    if row and "personal_fact" not in (row[0] or ""):
-        conn.execute("PRAGMA foreign_keys = OFF;")
-        conn.executescript(
+    if not existing_owner:
+        now = datetime.now(timezone.utc).isoformat()
+        conn.execute(
             """
-            CREATE TABLE memories_migrated (
-                id TEXT PRIMARY KEY,
-                person_id TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                session_id TEXT,
-                category TEXT NOT NULL CHECK (category IN (
-                    'fact', 'personal_fact', 'professional_info', 'skill',
-                    'preference', 'discussion', 'decision', 'commitment', 'followup'
-                )),
-                content TEXT NOT NULL,
-                memory_date TEXT NOT NULL,
-                confidence REAL NOT NULL DEFAULT 1.0,
-                status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
-                owner_actor TEXT DEFAULT '',
-                target_person TEXT DEFAULT '',
-                due_date TEXT DEFAULT '',
-                completed INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                reviewed_at TEXT,
-                FOREIGN KEY (person_id) REFERENCES persons(id) ON DELETE CASCADE,
-                FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
-                FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL
-            );
-            INSERT INTO memories_migrated (
-                id, person_id, source_id, session_id, category, content, memory_date,
-                confidence, status, owner_actor, target_person, due_date, completed, created_at, reviewed_at
-            )
-            SELECT
-                id, person_id, source_id, session_id, category, content, memory_date,
-                confidence, status,
-                COALESCE(owner_actor, ''), COALESCE(target_person, ''),
-                COALESCE(due_date, ''), COALESCE(completed, 0),
-                created_at, reviewed_at
-            FROM memories;
-            DROP TABLE memories;
-            ALTER TABLE memories_migrated RENAME TO memories;
-            """
+            INSERT INTO accounts (id, full_name, email, security_code_hash, recovery_code_hash, created_at, updated_at)
+            VALUES (?, 'Workspace Owner', ?, ?, '', ?, ?)
+            """,
+            (
+                DEFAULT_OWNER_ACCOUNT_ID,
+                DEFAULT_OWNER_EMAIL,
+                _ph.hash(settings.remora_owner_passcode),
+                now,
+                now,
+            ),
         )
-        conn.execute("PRAGMA foreign_keys = ON;")
 
 
 def ensure_storage_dirs() -> None:

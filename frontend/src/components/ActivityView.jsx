@@ -26,18 +26,21 @@ export default function ActivityView({ persons, onRestored }) {
 
   const loadAll = useCallback(async () => {
     try {
-      const [srcs, sess, arts, bks, mems] = await Promise.all([
+      const [srcs, sess, arts, mems] = await Promise.all([
         api.listSources(),
         api.listSessions(),
         api.listArtifacts(),
-        api.listBackups(),
         api.listMemories(undefined, 'approved'),
       ]);
       setSources(srcs);
       setSessions(sess);
       setArtifacts(arts);
-      setBackups(bks);
       setApprovedMemories(mems);
+      try {
+        setBackups(await api.listBackups());
+      } catch {
+        setBackups([]);
+      }
     } catch (err) {
       setErrorMsg(err.message || 'Failed to load activity archive.');
     }

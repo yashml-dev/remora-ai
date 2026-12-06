@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from app.core.config import settings
+from app.core.database import DEFAULT_OWNER_ACCOUNT_ID
 from app.models.schemas import FaceEnrollResponse, IdentityRecognizeResponse
 from app.services.person_service import get_person
 
@@ -78,8 +79,9 @@ def enroll_face(
     person_id: str,
     image_bytes: bytes,
     source_label: str = "webcam",
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
 ) -> FaceEnrollResponse:
-    person = get_person(conn, person_id)
+    person = get_person(conn, person_id, account_id)
     if not person:
         raise LookupError("Person not found.")
     if not person.consent_given:
@@ -116,7 +118,11 @@ def enroll_face(
     )
 
 
-def recognize_face(conn: sqlite3.Connection, image_bytes: bytes) -> IdentityRecognizeResponse:
+def recognize_face(
+    conn: sqlite3.Connection,
+    image_bytes: bytes,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
+) -> IdentityRecognizeResponse:
     img = _engine.decode_image(image_bytes)
     faces = _engine.extract_faces(img)
     if len(faces) == 0:
@@ -135,8 +141,9 @@ def recognize_face(conn: sqlite3.Connection, image_bytes: bytes) -> IdentityReco
         SELECT fe.person_id, fe.embedding_blob, fe.embedding_dim
         FROM face_embeddings fe
         JOIN persons p ON p.id = fe.person_id
-        WHERE p.consent_given = 1
-        """
+        WHERE p.consent_given = 1 AND p.owner_account_id = ?
+        """,
+        (account_id,),
     ).fetchall()
 
     if not rows:
@@ -196,7 +203,7 @@ def recognize_face(conn: sqlite3.Connection, image_bytes: bytes) -> IdentityReco
             bbox=bbox,
         )
 
-    person = get_person(conn, top_pid)
+    person = get_person(conn, top_pid, account_id)
     if not person or not person.consent_given:
         return IdentityRecognizeResponse(
             status="unknown",

@@ -4,8 +4,8 @@
 **Last Updated:** 2026-12-06
 
 ## Current Status
-- **Active Stage:** Final MVP Completion & Product Advancement (completed)
-- **Overall Progress:** Full-stack, single-owner Remora AI MVP with Figma-aligned dark midnight-navy interface, live camera recognition, 10-second contextual flashcard, editable live transcription, atomic 8-category memory extraction, human review, person-specific timeline, workspace search, commitments tracking, and centralized persistent storage (`REMORA_DATA_DIR`).
+- **Active Stage:** Final Feature — User Registration, Security Code Authentication & Account Isolation (completed)
+- **Overall Progress:** Full-stack Remora AI with multi-account registration/login (Argon2id + server-side session invalidation + one-time recovery code reset), strict `owner_account_id` workspace isolation, Figma-aligned dark midnight-navy interface, live camera recognition, 10-second contextual flashcard, editable live transcription, atomic 8-category memory extraction, human review, person-specific timeline, workspace search, commitments tracking, and centralized persistent storage (`REMORA_DATA_DIR`).
 
 ## Architecture Overview
 - **Frontend (`frontend/`):** React 19 + Vite 6 + JavaScript + Tailwind CSS v4 (`DM Serif Display`, `Manrope`, `Geist Mono`).
@@ -34,9 +34,9 @@
 - **Frontend build:** `cd frontend; npm run build`
 
 ## Verification Results
-- `npm run build` in `frontend/` passed (`1.37s`).
-- `init_db()` idempotency & migration verified on `data/remora.db` with all existing records preserved.
-- `verify_final_mvp.py` verified auth, consent enforcement, atomic extraction, document upload/download, session persistence/reopening, memory review/isolation, commitment completion, timeline, search, and backup/restore.
+- `npm run build` in `frontend/` passed (`1.40s`).
+- `init_db()` idempotency & account isolation migration verified on `data/remora.db` (`acc_default_owner` / `owner@remora.local` seeded; all existing records preserved).
+- `verify_accounts.py` verified Argon2id registration, duplicate prevention, strict cross-account isolation across persons/memories/artifacts, server-side logout session invalidation, and recovery-code reset.
 
 ## Known Limitations
 - Live physical webcam & browser Web Speech API require manual testing in a local browser with camera/microphone permissions; Web Speech API may send audio to the browser vendor's speech service (never stored locally as raw audio).

@@ -34,11 +34,23 @@ export const api = {
   health: () => request('/health'),
 
   authStatus: () => request('/auth/status'),
-  login: (passcode) =>
+  register: (payload) =>
+    request('/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  login: (email, securityCode) =>
     request('/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passcode }),
+      body: JSON.stringify({ email, security_code: securityCode }),
+    }),
+  forgotReset: (payload) =>
+    request('/auth/forgot-reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
     }),
   logout: () => request('/auth/logout', { method: 'POST' }),
 

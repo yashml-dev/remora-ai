@@ -7,22 +7,85 @@ import IngestView from './components/IngestView';
 import ReviewView from './components/ReviewView';
 import ActivityView from './components/ActivityView';
 
-function OwnerUnlock({ onUnlocked }) {
-  const [passcode, setPasscode] = useState('');
+function AuthGate({ onUnlocked }) {
+  const [mode, setMode] = useState('login'); // login | register | forgot | recovery_shown
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [securityCode, setSecurityCode] = useState('');
+  const [confirmCode, setConfirmCode] = useState('');
+  const [recoveryCodeInput, setRecoveryCodeInput] = useState('');
+  const [issuedRecovery, setIssuedRecovery] = useState(null); // { account, recovery_code }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
 
-  const handleSubmit = async (e) => {
+  const switchMode = (next) => {
+    setMode(next);
+    setError('');
+    setInfoMsg('');
+    setSecurityCode('');
+    setConfirmCode('');
+    setRecoveryCodeInput('');
+  };
+
+  const handleLogin = async (e) => {
     e.preventDefault();
-    if (!passcode.trim()) return;
     setBusy(true);
     setError('');
     try {
-      await api.login(passcode);
-      setPasscode('');
-      onUnlocked();
+      const res = await api.login(email.trim(), securityCode);
+      setSecurityCode('');
+      onUnlocked(res.account || null);
     } catch (err) {
-      setError(err.message || 'Authentication failed.');
+      setError(err.message || 'Sign in failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.register({
+        full_name: fullName.trim(),
+        email: email.trim(),
+        security_code: securityCode,
+        confirm_security_code: confirmCode,
+      });
+      setSecurityCode('');
+      setConfirmCode('');
+      setIssuedRecovery({
+        account: res.account,
+        recovery_code: res.recovery_code,
+      });
+      setMode('recovery_shown');
+    } catch (err) {
+      setError(err.message || 'Registration failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleForgotReset = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.forgotReset({
+        email: email.trim(),
+        recovery_code: recoveryCodeInput.trim(),
+        new_security_code: securityCode,
+        confirm_security_code: confirmCode,
+      });
+      setSecurityCode('');
+      setConfirmCode('');
+      setRecoveryCodeInput('');
+      setInfoMsg(`Security code updated. Your new one-time recovery code: ${res.recovery_code}`);
+      setMode('login');
+    } catch (err) {
+      setError(err.message || 'Unable to verify recovery credentials.');
     } finally {
       setBusy(false);
     }
@@ -31,12 +94,8 @@ function OwnerUnlock({ onUnlocked }) {
   return (
     <div className="app-shell" style={{ display: 'grid', placeItems: 'center', padding: '24px' }}>
       <div className="ambient-light" />
-      <form
-        onSubmit={handleSubmit}
-        className="enrollment-modal"
-        style={{ maxWidth: '420px', width: '100%', zIndex: 5 }}
-      >
-        <div className="logo" style={{ marginBottom: '22px' }}>
+      <div className="enrollment-modal" style={{ maxWidth: '440px', width: '100%', zIndex: 5 }}>
+        <div className="logo" style={{ marginBottom: '20px' }}>
           <span className="logo-mark">
             <span />
           </span>
@@ -44,40 +103,209 @@ function OwnerUnlock({ onUnlocked }) {
           <small>AI</small>
         </div>
 
-        <span className="eyebrow">Single-owner workspace</span>
-        <h2 style={{ font: '400 30px var(--serif)', margin: '10px 0 8px' }}>
-          Unlock private memory.
-        </h2>
-        <p style={{ color: 'var(--muted)', fontSize: '11px', lineHeight: 1.6, margin: '0 0 20px' }}>
-          Enter your owner passcode to access enrolled profiles, live recognition, transcripts, and
-          stored artifacts.
-        </p>
+        {mode === 'recovery_shown' && issuedRecovery ? (
+          <div>
+            <span className="eyebrow">Account created</span>
+            <h2 style={{ font: '400 28px var(--serif)', margin: '10px 0 8px' }}>
+              Save your recovery code.
+            </h2>
+            <p style={{ color: 'var(--muted)', fontSize: '11px', lineHeight: 1.6 }}>
+              This one-time recovery code is shown only once. Store it safely in case you ever
+              forget your security code.
+            </p>
+            <div
+              style={{
+                margin: '16px 0',
+                padding: '12px 14px',
+                borderRadius: '6px',
+                background: '#0a111c',
+                border: '1px solid rgba(117,217,255,.35)',
+                fontFamily: 'var(--mono)',
+                fontSize: '13px',
+                color: 'var(--cyan)',
+                textAlign: 'center',
+                userSelect: 'all',
+              }}
+            >
+              {issuedRecovery.recovery_code}
+            </div>
+            <button
+              type="button"
+              className="primary-button"
+              style={{ width: '100%' }}
+              onClick={() => onUnlocked(issuedRecovery.account)}
+            >
+              Continue to workspace <FigmaIcon name="arrow" size={14} />
+            </button>
+          </div>
+        ) : (
+          <form
+            onSubmit={
+              mode === 'register'
+                ? handleRegister
+                : mode === 'forgot'
+                ? handleForgotReset
+                : handleLogin
+            }
+          >
+            <span className="eyebrow">
+              {mode === 'register'
+                ? 'Create private workspace'
+                : mode === 'forgot'
+                ? 'Account recovery'
+                : 'Private workspace'}
+            </span>
+            <h2 style={{ font: '400 30px var(--serif)', margin: '10px 0 8px' }}>
+              {mode === 'register'
+                ? 'Create an account.'
+                : mode === 'forgot'
+                ? 'Reset security code.'
+                : 'Sign in to Remora.'}
+            </h2>
+            <p style={{ color: 'var(--muted)', fontSize: '11px', lineHeight: 1.6, margin: '0 0 18px' }}>
+              {mode === 'register'
+                ? 'Each account has an isolated workspace for people, face embeddings, memories, and transcripts.'
+                : mode === 'forgot'
+                ? 'Enter your account email and one-time recovery code to set a new security code.'
+                : 'Enter your email and security code to access your isolated memory workspace.'}
+            </p>
 
-        <div className="form-grid" style={{ gridTemplateColumns: '1fr' }}>
-          <label>
-            Owner passcode
-            <input
-              type="password"
-              autoFocus
-              required
-              value={passcode}
-              onChange={(e) => setPasscode(e.target.value)}
-              placeholder="Enter owner passcode"
-            />
-          </label>
-        </div>
+            {infoMsg && (
+              <p
+                style={{
+                  color: '#73ddb0',
+                  fontSize: '11px',
+                  marginBottom: '14px',
+                  padding: '10px',
+                  borderRadius: '6px',
+                  background: 'rgba(115,221,176,.08)',
+                  border: '1px solid rgba(115,221,176,.25)',
+                }}
+              >
+                {infoMsg}
+              </p>
+            )}
 
-        {error && (
-          <p style={{ color: '#ff7d88', fontSize: '11px', margin: '12px 0 0' }}>{error}</p>
+            <div className="form-grid" style={{ gridTemplateColumns: '1fr' }}>
+              {mode === 'register' && (
+                <label>
+                  Full name *
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Your full name"
+                  />
+                </label>
+              )}
+
+              <label>
+                Email address *
+                <input
+                  type="email"
+                  required
+                  autoFocus
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                />
+              </label>
+
+              {mode === 'forgot' && (
+                <label>
+                  Recovery code *
+                  <input
+                    type="text"
+                    required
+                    value={recoveryCodeInput}
+                    onChange={(e) => setRecoveryCodeInput(e.target.value)}
+                    placeholder="remora-rec-..."
+                  />
+                </label>
+              )}
+
+              <label>
+                {mode === 'forgot' ? 'New security code *' : 'Security code *'}
+                <input
+                  type="password"
+                  required
+                  value={securityCode}
+                  onChange={(e) => setSecurityCode(e.target.value)}
+                  placeholder="Min 8 chars, letters & numbers"
+                />
+              </label>
+
+              {(mode === 'register' || mode === 'forgot') && (
+                <label>
+                  Confirm security code *
+                  <input
+                    type="password"
+                    required
+                    value={confirmCode}
+                    onChange={(e) => setConfirmCode(e.target.value)}
+                    placeholder="Re-enter security code"
+                  />
+                </label>
+              )}
+            </div>
+
+            {error && (
+              <p style={{ color: '#ff7d88', fontSize: '11px', margin: '12px 0 0' }}>{error}</p>
+            )}
+
+            <div className="modal-actions" style={{ marginTop: '18px' }}>
+              <button type="submit" className="primary-button" disabled={busy} style={{ width: '100%' }}>
+                <FigmaIcon name="shield" size={15} />
+                {busy
+                  ? 'Please wait...'
+                  : mode === 'register'
+                  ? 'Create account'
+                  : mode === 'forgot'
+                  ? 'Reset security code'
+                  : 'Sign in'}
+              </button>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                marginTop: '16px',
+                fontSize: '11px',
+                color: 'var(--cyan)',
+              }}
+            >
+              {mode === 'login' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('register')}
+                    style={{ background: 'none', border: 0, cursor: 'pointer', padding: 0 }}
+                  >
+                    Create account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('forgot')}
+                    style={{ background: 'none', border: 0, cursor: 'pointer', padding: 0, color: 'var(--muted)' }}
+                  >
+                    Forgot security code?
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  style={{ background: 'none', border: 0, cursor: 'pointer', padding: 0 }}
+                >
+                  Back to sign in
+                </button>
+              )}
+            </div>
+          </form>
         )}
-
-        <div className="modal-actions" style={{ marginTop: '20px' }}>
-          <button type="submit" className="primary-button" disabled={busy} style={{ width: '100%' }}>
-            <FigmaIcon name="shield" size={15} />
-            {busy ? 'Verifying...' : 'Unlock workspace'}
-          </button>
-        </div>
-      </form>
+      </div>
     </div>
   );
 }
@@ -85,9 +313,11 @@ function OwnerUnlock({ onUnlocked }) {
 export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [account, setAccount] = useState(null);
   const [view, setView] = useState('camera');
   const [persons, setPersons] = useState([]);
   const [health, setHealth] = useState(null);
+  const [loadError, setLoadError] = useState('');
 
   const handleLock = useCallback(async () => {
     try {
@@ -96,10 +326,9 @@ export default function App() {
       // ignore logout network errors
     }
     setAuthenticated(false);
+    setAccount(null);
     setPersons([]);
   }, []);
-
-  const [loadError, setLoadError] = useState('');
 
   const refreshData = useCallback(async () => {
     setLoadError('');
@@ -117,6 +346,7 @@ export default function App() {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setAuthenticated(false);
+      setAccount(null);
       setPersons([]);
     });
 
@@ -124,9 +354,11 @@ export default function App() {
       .authStatus()
       .then((res) => {
         setAuthenticated(Boolean(res?.authenticated));
+        setAccount(res?.account || null);
       })
       .catch(() => {
         setAuthenticated(false);
+        setAccount(null);
       })
       .finally(() => {
         setAuthChecked(true);
@@ -149,7 +381,14 @@ export default function App() {
   }
 
   if (!authenticated) {
-    return <OwnerUnlock onUnlocked={() => setAuthenticated(true)} />;
+    return (
+      <AuthGate
+        onUnlocked={(acc) => {
+          setAccount(acc);
+          setAuthenticated(true);
+        }}
+      />
+    );
   }
 
   const totalPending = persons.reduce((acc, p) => acc + (p.pending_memory_count || 0), 0);
@@ -198,10 +437,8 @@ export default function App() {
           >
             <span>{health?.face_models_ready ? 'ON' : '..'}</span>
             <div>
-              <b>
-                {persons.length} Profile{persons.length === 1 ? '' : 's'}
-              </b>
-              <small>{health?.face_models_ready ? 'YuNet + SFace ready' : 'Checking vision'}</small>
+              <b>{account?.full_name || `${persons.length} Profile(s)`}</b>
+              <small>{account?.email || (health?.face_models_ready ? 'Vision ready' : 'Checking')}</small>
             </div>
             <FigmaIcon name="chevron" size={14} />
           </button>
@@ -210,11 +447,11 @@ export default function App() {
             type="button"
             className="secondary-button"
             onClick={handleLock}
-            title="Lock workspace"
+            title="Sign out"
             style={{ padding: '7px 11px', fontSize: '10px' }}
           >
             <FigmaIcon name="shield" size={13} />
-            Lock
+            Sign out
           </button>
         </div>
       </header>

@@ -4,6 +4,7 @@ import sqlite3
 import uuid
 from typing import Optional
 
+from app.core.database import DEFAULT_OWNER_ACCOUNT_ID
 from app.models.schemas import (
     ContextRetrievalResponse,
     MemoryCompleteRequest,
@@ -89,6 +90,7 @@ def _row_to_session(row: sqlite3.Row) -> SessionOut:
 def _extract_and_save_memories(
     conn: sqlite3.Connection,
     *,
+    account_id: str,
     person_id: str,
     person_name: str,
     source_id: str,
@@ -104,8 +106,8 @@ def _extract_and_save_memories(
     try:
         items, provider = extract_memories_from_text(raw_content, person_name)
         existing_rows = conn.execute(
-            "SELECT LOWER(TRIM(content)) FROM memories WHERE person_id = ?",
-            (person_id,),
+            "SELECT LOWER(TRIM(content)) FROM memories WHERE person_id = ? AND owner_account_id = ?",
+            (person_id, account_id),
         ).fetchall()
         existing_norm = {r[0] for r in existing_rows}
 
@@ -117,13 +119,14 @@ def _extract_and_save_memories(
             conn.execute(
                 """
                 INSERT INTO memories (
-                    id, person_id, source_id, session_id, category, content,
+                    id, owner_account_id, person_id, source_id, session_id, category, content,
                     memory_date, confidence, status, owner_actor, target_person, due_date, completed, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, 0, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, 0, ?)
                 """,
                 (
                     mem_id,
+                    account_id,
                     person_id,
                     source_id,
                     session_id,
@@ -142,10 +145,10 @@ def _extract_and_save_memories(
             SELECT m.*, s.title AS source_title, s.source_type AS source_type
             FROM memories m
             JOIN sources s ON s.id = m.source_id
-            WHERE m.source_id = ?
+            WHERE m.source_id = ? AND m.owner_account_id = ?
             ORDER BY m.created_at ASC
             """,
-            (source_id,),
+            (source_id, account_id),
         ).fetchall()
         extracted_memories = [_row_to_memory(r) for r in rows]
     except Exception:
@@ -161,10 +164,11 @@ def _extract_and_save_memories(
 def ingest_source(
     conn: sqlite3.Connection,
     payload: SourceCreate,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
     filename: Optional[str] = None,
     artifact_id: Optional[str] = None,
 ) -> SourceIngestResponse:
-    person = get_person(conn, payload.person_id)
+    person = get_person(conn, payload.person_id, account_id)
     if not person:
         raise LookupError("Person not found.")
 
@@ -173,13 +177,14 @@ def ingest_source(
     conn.execute(
         """
         INSERT INTO sources (
-            id, person_id, title, source_type, interaction_date,
+            id, owner_account_id, person_id, title, source_type, interaction_date,
             raw_content, filename, artifact_id, processing_status, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?)
         """,
         (
             src_id,
+            account_id,
             payload.person_id,
             payload.title.strip(),
             payload.source_type,
@@ -196,6 +201,7 @@ def ingest_source(
     if payload.auto_extract:
         extracted_memories, provider, _ = _extract_and_save_memories(
             conn,
+            account_id=account_id,
             person_id=payload.person_id,
             person_name=person.full_name,
             source_id=src_id,
@@ -219,6 +225,7 @@ def ingest_source(
 def ingest_uploaded_document(
     conn: sqlite3.Connection,
     *,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
     person_id: str,
     title: str,
     source_type: SourceType,
@@ -228,7 +235,7 @@ def ingest_uploaded_document(
     original_filename: Optional[str],
     content_type: Optional[str],
 ) -> SourceIngestResponse:
-    person = get_person(conn, person_id)
+    person = get_person(conn, person_id, account_id)
     if not person:
         raise LookupError("Person not found.")
 
@@ -239,6 +246,7 @@ def ingest_uploaded_document(
         original_filename=original_filename,
         content_type=content_type,
         category="document",
+        owner_account_id=account_id,
     )
 
     try:
@@ -260,6 +268,7 @@ def ingest_uploaded_document(
     resp = ingest_source(
         conn,
         payload,
+        account_id=account_id,
         filename=artifact.original_filename,
         artifact_id=artifact.id,
     )
@@ -273,8 +282,9 @@ def ingest_uploaded_document(
 def create_and_ingest_session(
     conn: sqlite3.Connection,
     payload: SessionCreate,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
 ) -> SessionIngestResponse:
-    person = get_person(conn, payload.person_id)
+    person = get_person(conn, payload.person_id, account_id)
     if not person:
         raise LookupError("Person not found.")
 
@@ -293,24 +303,25 @@ def create_and_ingest_session(
     conn.execute(
         """
         INSERT INTO sources (
-            id, person_id, title, source_type, interaction_date,
+            id, owner_account_id, person_id, title, source_type, interaction_date,
             raw_content, filename, artifact_id, processing_status, created_at
         )
-        VALUES (?, ?, ?, 'transcript', ?, ?, 'transcript.txt', NULL, 'completed', ?)
+        VALUES (?, ?, ?, ?, 'transcript', ?, ?, 'transcript.txt', NULL, 'completed', ?)
         """,
-        (src_id, payload.person_id, title, interaction_date, final_text, now),
+        (src_id, account_id, payload.person_id, title, interaction_date, final_text, now),
     )
 
     conn.execute(
         """
         INSERT INTO sessions (
-            id, person_id, source_id, session_type, started_at, ended_at,
+            id, owner_account_id, person_id, source_id, session_type, started_at, ended_at,
             status, provider_info, original_transcript, final_transcript, processing_status, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, 'saved', ?, ?, ?, 'completed', ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'saved', ?, ?, ?, 'completed', ?)
         """,
         (
             sid,
+            account_id,
             payload.person_id,
             src_id,
             payload.session_type,
@@ -331,6 +342,7 @@ def create_and_ingest_session(
         transcript_text=final_text,
         metadata={
             "session_id": sid,
+            "owner_account_id": account_id,
             "person_id": payload.person_id,
             "source_id": src_id,
             "session_type": payload.session_type,
@@ -339,6 +351,7 @@ def create_and_ingest_session(
             "provider_info": payload.provider_info,
             "saved_at": now,
         },
+        owner_account_id=account_id,
     )
     conn.execute("UPDATE sources SET artifact_id = ? WHERE id = ?", (artifact.id, src_id))
 
@@ -348,6 +361,7 @@ def create_and_ingest_session(
     if payload.auto_extract:
         extracted_memories, provider, proc_status = _extract_and_save_memories(
             conn,
+            account_id=account_id,
             person_id=payload.person_id,
             person_name=person.full_name,
             source_id=src_id,
@@ -376,44 +390,64 @@ def create_and_ingest_session(
     )
 
 
-def list_sessions(conn: sqlite3.Connection, person_id: Optional[str] = None) -> list[SessionOut]:
+def list_sessions(
+    conn: sqlite3.Connection,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
+    person_id: Optional[str] = None,
+) -> list[SessionOut]:
     if person_id:
         rows = conn.execute(
-            "SELECT * FROM sessions WHERE person_id = ? ORDER BY started_at DESC",
-            (person_id,),
+            "SELECT * FROM sessions WHERE owner_account_id = ? AND person_id = ? ORDER BY started_at DESC",
+            (account_id, person_id),
         ).fetchall()
     else:
-        rows = conn.execute("SELECT * FROM sessions ORDER BY started_at DESC").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM sessions WHERE owner_account_id = ? ORDER BY started_at DESC",
+            (account_id,),
+        ).fetchall()
     return [_row_to_session(r) for r in rows]
 
 
-def get_session(conn: sqlite3.Connection, session_id: str) -> Optional[SessionOut]:
-    row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+def get_session(
+    conn: sqlite3.Connection,
+    session_id: str,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
+) -> Optional[SessionOut]:
+    row = conn.execute(
+        "SELECT * FROM sessions WHERE id = ? AND owner_account_id = ?",
+        (session_id, account_id),
+    ).fetchone()
     return _row_to_session(row) if row else None
 
 
-def list_sources(conn: sqlite3.Connection, person_id: Optional[str] = None) -> list[SourceOut]:
+def list_sources(
+    conn: sqlite3.Connection,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
+    person_id: Optional[str] = None,
+) -> list[SourceOut]:
     if person_id:
         rows = conn.execute(
-            "SELECT * FROM sources WHERE person_id = ? ORDER BY interaction_date DESC, created_at DESC",
-            (person_id,),
+            "SELECT * FROM sources WHERE owner_account_id = ? AND person_id = ? ORDER BY interaction_date DESC, created_at DESC",
+            (account_id, person_id),
         ).fetchall()
     else:
         rows = conn.execute(
-            "SELECT * FROM sources ORDER BY interaction_date DESC, created_at DESC"
+            "SELECT * FROM sources WHERE owner_account_id = ? ORDER BY interaction_date DESC, created_at DESC",
+            (account_id,),
         ).fetchall()
     return [_row_to_source(r) for r in rows]
 
 
 def list_memories(
     conn: sqlite3.Connection,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
     person_id: Optional[str] = None,
     status: Optional[str] = None,
     source_id: Optional[str] = None,
     session_id: Optional[str] = None,
 ) -> list[MemoryOut]:
-    clauses: list[str] = []
-    params: list[str] = []
+    clauses: list[str] = ["m.owner_account_id = ?"]
+    params: list[str] = [account_id]
     if person_id:
         clauses.append("m.person_id = ?")
         params.append(person_id)
@@ -427,7 +461,7 @@ def list_memories(
         clauses.append("m.session_id = ?")
         params.append(session_id)
 
-    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    where_sql = f"WHERE {' AND '.join(clauses)}"
     rows = conn.execute(
         f"""
         SELECT m.*, s.title AS source_title, s.source_type AS source_type
@@ -445,8 +479,12 @@ def review_memory(
     conn: sqlite3.Connection,
     memory_id: str,
     payload: MemoryReviewRequest,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
 ) -> Optional[MemoryOut]:
-    existing = conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
+    existing = conn.execute(
+        "SELECT * FROM memories WHERE id = ? AND owner_account_id = ?",
+        (memory_id, account_id),
+    ).fetchone()
     if not existing:
         return None
 
@@ -458,9 +496,9 @@ def review_memory(
         """
         UPDATE memories
         SET status = ?, content = ?, category = ?, reviewed_at = ?
-        WHERE id = ?
+        WHERE id = ? AND owner_account_id = ?
         """,
-        (payload.status, content, category, now, memory_id),
+        (payload.status, content, category, now, memory_id, account_id),
     )
 
     row = conn.execute(
@@ -468,9 +506,9 @@ def review_memory(
         SELECT m.*, s.title AS source_title, s.source_type AS source_type
         FROM memories m
         JOIN sources s ON s.id = m.source_id
-        WHERE m.id = ?
+        WHERE m.id = ? AND m.owner_account_id = ?
         """,
-        (memory_id,),
+        (memory_id, account_id),
     ).fetchone()
     return _row_to_memory(row)
 
@@ -479,13 +517,14 @@ def retrieve_person_context(
     conn: sqlite3.Connection,
     person_id: str,
     query: Optional[str] = None,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
 ) -> Optional[ContextRetrievalResponse]:
-    person = get_person(conn, person_id)
+    person = get_person(conn, person_id, account_id)
     if not person:
         return None
 
-    memories = list_memories(conn, person_id=person_id, status="approved")
-    sources = list_sources(conn, person_id=person_id)
+    memories = list_memories(conn, account_id=account_id, person_id=person_id, status="approved")
+    sources = list_sources(conn, account_id=account_id, person_id=person_id)
 
     category_priority = {
         "commitment": 6,
@@ -540,33 +579,41 @@ def set_memory_completed(
     conn: sqlite3.Connection,
     memory_id: str,
     payload: MemoryCompleteRequest,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
 ) -> Optional[MemoryOut]:
-    existing = conn.execute("SELECT id FROM memories WHERE id = ?", (memory_id,)).fetchone()
+    existing = conn.execute(
+        "SELECT id FROM memories WHERE id = ? AND owner_account_id = ?",
+        (memory_id, account_id),
+    ).fetchone()
     if not existing:
         return None
     conn.execute(
-        "UPDATE memories SET completed = ? WHERE id = ?",
-        (1 if payload.completed else 0, memory_id),
+        "UPDATE memories SET completed = ? WHERE id = ? AND owner_account_id = ?",
+        (1 if payload.completed else 0, memory_id, account_id),
     )
     row = conn.execute(
         """
         SELECT m.*, s.title AS source_title, s.source_type AS source_type
         FROM memories m
         JOIN sources s ON s.id = m.source_id
-        WHERE m.id = ?
+        WHERE m.id = ? AND m.owner_account_id = ?
         """,
-        (memory_id,),
+        (memory_id, account_id),
     ).fetchone()
     return _row_to_memory(row)
 
 
-def get_person_timeline(conn: sqlite3.Connection, person_id: str) -> Optional[dict[str, object]]:
-    person = get_person(conn, person_id)
+def get_person_timeline(
+    conn: sqlite3.Connection,
+    person_id: str,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
+) -> Optional[dict[str, object]]:
+    person = get_person(conn, person_id, account_id)
     if not person:
         return None
-    sources = list_sources(conn, person_id=person_id)
-    sessions = list_sessions(conn, person_id=person_id)
-    memories = list_memories(conn, person_id=person_id, status="approved")
+    sources = list_sources(conn, account_id=account_id, person_id=person_id)
+    sessions = list_sessions(conn, account_id=account_id, person_id=person_id)
+    memories = list_memories(conn, account_id=account_id, person_id=person_id, status="approved")
     return {
         "person": person,
         "sources": sources,
@@ -578,17 +625,18 @@ def get_person_timeline(conn: sqlite3.Connection, person_id: str) -> Optional[di
 def search_workspace(
     conn: sqlite3.Connection,
     query: str,
+    account_id: str = DEFAULT_OWNER_ACCOUNT_ID,
     person_id: Optional[str] = None,
     category: Optional[str] = None,
 ) -> dict[str, object]:
     q = f"%{query.strip()}%"
     p_rows = conn.execute(
-        "SELECT id, full_name, role, organization FROM persons WHERE full_name LIKE ? OR role LIKE ? OR organization LIKE ?",
-        (q, q, q),
+        "SELECT id, full_name, role, organization FROM persons WHERE owner_account_id = ? AND (full_name LIKE ? OR role LIKE ? OR organization LIKE ?)",
+        (account_id, q, q, q),
     ).fetchall()
 
-    mem_clauses = ["m.status = 'approved'", "m.content LIKE ?"]
-    mem_params: list[str] = [q]
+    mem_clauses = ["m.owner_account_id = ?", "m.status = 'approved'", "m.content LIKE ?"]
+    mem_params: list[str] = [account_id, q]
     if person_id:
         mem_clauses.append("m.person_id = ?")
         mem_params.append(person_id)
@@ -608,8 +656,8 @@ def search_workspace(
         mem_params,
     ).fetchall()
 
-    src_clauses = ["(title LIKE ? OR raw_content LIKE ? OR COALESCE(filename, '') LIKE ?)"]
-    src_params: list[str] = [q, q, q]
+    src_clauses = ["owner_account_id = ?", "(title LIKE ? OR raw_content LIKE ? OR COALESCE(filename, '') LIKE ?)"]
+    src_params: list[str] = [account_id, q, q, q]
     if person_id:
         src_clauses.append("person_id = ?")
         src_params.append(person_id)
@@ -618,8 +666,8 @@ def search_workspace(
         src_params,
     ).fetchall()
 
-    ses_clauses = ["final_transcript LIKE ?"]
-    ses_params: list[str] = [q]
+    ses_clauses = ["owner_account_id = ?", "final_transcript LIKE ?"]
+    ses_params: list[str] = [account_id, q]
     if person_id:
         ses_clauses.append("person_id = ?")
         ses_params.append(person_id)
